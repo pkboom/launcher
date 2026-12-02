@@ -24,7 +24,6 @@ struct ConditionRow: Identifiable, Equatable {
     var label: String
 }
 
-/// Typed fields for every editable object type, read from and written back to a config dictionary.
 struct ObjectDraft {
     var keyword = ""
     var withSpace = true
@@ -88,7 +87,7 @@ struct ObjectDraft {
     func config(for kind: WorkflowObject.Kind) -> [String: Any] {
         let scriptConfig: [String: Any] = [
             "type": scriptType, "script": script, "scriptfile": scriptFile, "scriptargtype": argumentMode,
-            "escaping": argumentMode == 0 ? ScriptLanguage.defaultEscaping(for: scriptType) : 102,
+            "escaping": (argumentMode == 0 ? ScriptLanguage.defaultEscaping(for: scriptType) : .shellDefault).rawValue,
         ]
         switch kind {
         case .keyword:
@@ -126,12 +125,14 @@ struct ObjectDraft {
 
 struct ObjectEditorSheet: View {
     let object: WorkflowObject
+    let directory: URL?
     let onSave: ([String: Any]) -> Void
     @State private var draft: ObjectDraft
     @Environment(\.dismiss) private var dismiss
 
-    init(object: WorkflowObject, onSave: @escaping ([String: Any]) -> Void) {
+    init(object: WorkflowObject, directory: URL?, onSave: @escaping ([String: Any]) -> Void) {
         self.object = object
+        self.directory = directory
         self.onSave = onSave
         _draft = State(initialValue: ObjectDraft(object))
     }
@@ -214,7 +215,7 @@ struct ObjectEditorSheet: View {
                 TextField("Text", text: $draft.notificationText, prompt: Text("{query}"))
             }
         case .other:
-            Section { Text("Launcher can't edit this object type. Edit it in Alfred.") }
+            Section { Text("Launcher can't edit this object type. Edit its info.plist directly.") }
         }
     }
 
@@ -247,6 +248,7 @@ struct ObjectEditorSheet: View {
                 }
                 codeEditor($draft.script)
             }
+            openFolderButton
         } header: {
             Text("Script")
         } footer: {
@@ -254,11 +256,18 @@ struct ObjectEditorSheet: View {
         }
     }
 
+    @ViewBuilder
+    private var openFolderButton: some View {
+        if let directory, let vsCode = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.microsoft.VSCode") {
+            Button("Open Workflow Folder in VS Code") {
+                NSWorkspace.shared.open([directory], withApplicationAt: vsCode, configuration: NSWorkspace.OpenConfiguration())
+            }
+        }
+    }
+
     private func codeEditor(_ text: Binding<String>) -> some View {
-        TextEditor(text: text)
-            .font(.system(size: 12, design: .monospaced))
+        CodeTextView(text: text)
             .frame(minHeight: 160)
-            .scrollContentBackground(.hidden)
             .padding(4)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
     }
@@ -285,14 +294,8 @@ struct ObjectEditorSheet: View {
                 HStack {
                     TextField("Input", text: $c.input, prompt: Text("{query}")).frame(width: 90)
                     Picker("", selection: $c.mode) {
-                        Text("is equal to").tag(0)
-                        Text("is not equal to").tag(1)
-                        Text("is greater than").tag(2)
-                        Text("is less than").tag(3)
-                        Text("matches regex").tag(4)
-                        Text("contains").tag(5)
-                        Text("begins with").tag(6)
-                        Text("ends with").tag(7)
+                        ForEach(ConditionMatchMode.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                        if ConditionMatchMode(rawValue: c.mode) == nil { Text("Unknown (\(c.mode))").tag(c.mode) }
                     }
                     .frame(width: 130)
                     TextField("Value", text: $c.match)
@@ -304,7 +307,7 @@ struct ObjectEditorSheet: View {
                 .labelsHidden()
             }
             Button("Add Condition") {
-                draft.conditions.append(ConditionRow(uid: UUID().uuidString, input: "", mode: 0, match: "", caseSensitive: false, label: ""))
+                draft.conditions.append(ConditionRow(uid: UUID().uuidString, input: "", mode: ConditionMatchMode.equal.rawValue, match: "", caseSensitive: false, label: ""))
             }
             Toggle("Show an else output", isOn: Binding(get: { !draft.hideElse }, set: { draft.hideElse = !$0 }))
             if !draft.hideElse { TextField("Else label", text: $draft.elseLabel) }
@@ -333,6 +336,60 @@ struct KeyValueEditor: View {
                 .labelsHidden()
             }
             Button("Add Variable") { rows.append(KeyValueRow(key: "", value: "")) }
+        }
+    }
+}
+
+/// SwiftUI's `TextEditor` shows a permanent legacy scroll track when a mouse is connected or System Settings says "Always".
+struct CodeTextView: NSViewRepresentable {
+    @Binding var text: String
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        // The system resets the style when the user's scroller preference changes.
+        context.coordinator.observer = NotificationCenter.default.addObserver(
+            forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main
+        ) { [weak scroll] _ in
+            MainActor.assumeIsolated { scroll?.scrollerStyle = .overlay }
+        }
+
+        let textView = scroll.documentView as! NSTextView
+        textView.delegate = context.coordinator
+        textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        textView.drawsBackground = false
+        textView.isRichText = false
+        textView.allowsUndo = true
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.string = text
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.text = $text
+        let textView = scroll.documentView as! NSTextView
+        if textView.string != text { textView.string = text }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var text: Binding<String>
+        var observer: NSObjectProtocol?
+
+        init(text: Binding<String>) { self.text = text }
+
+        deinit { observer.map(NotificationCenter.default.removeObserver) }
+
+        func textDidChange(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            text.wrappedValue = textView.string
         }
     }
 }

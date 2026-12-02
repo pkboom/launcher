@@ -26,16 +26,5 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Workflows use AppleScript to control apps such as iTerm, Terminal, and System Events.</string>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>Launcher</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>launcher</string>
-			</array>
-		</dict>
-	</array>
 </dict>
 </plist>

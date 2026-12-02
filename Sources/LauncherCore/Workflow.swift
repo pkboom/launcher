@@ -1,9 +1,58 @@
 import Foundation
 
+public enum ConnectionOutput: Hashable, Sendable {
+    case main
+    case condition(uid: String)
+
+    public init(plistValue: String?) {
+        self = plistValue.map { .condition(uid: $0) } ?? .main
+    }
+
+    public var plistValue: String? {
+        switch self {
+        case .main: nil
+        case .condition(let uid): uid
+        }
+    }
+}
+
 public struct Connection: Sendable, Equatable {
     public let destination: String
-    /// For a conditional, the condition UID this connection leaves from. Nil for "else" and for other objects.
-    public let sourceOutput: String?
+    public let sourceOutput: ConnectionOutput
+}
+
+public enum ConditionMatchMode: Int, CaseIterable, Sendable {
+    case equal = 0, notEqual, greaterThan, lessThan, regex, contains, hasPrefix, hasSuffix
+
+    public init(condition: [String: Any]) {
+        self = (condition["matchmode"] as? NSNumber).flatMap { Self(rawValue: $0.intValue) } ?? .equal
+    }
+
+    public var symbol: String {
+        switch self {
+        case .equal: "="
+        case .notEqual: "≠"
+        case .greaterThan: ">"
+        case .lessThan: "<"
+        case .regex: "~"
+        case .contains: "∋"
+        case .hasPrefix: "^"
+        case .hasSuffix: "$"
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .equal: "is equal to"
+        case .notEqual: "is not equal to"
+        case .greaterThan: "is greater than"
+        case .lessThan: "is less than"
+        case .regex: "matches regex"
+        case .contains: "contains"
+        case .hasPrefix: "begins with"
+        case .hasSuffix: "ends with"
+        }
+    }
 }
 
 /// One node of an Alfred workflow graph, read from `info.plist`.
@@ -80,7 +129,7 @@ public struct Workflow: @unchecked Sendable, Identifiable {
         for (source, list) in plist["connections"] as? [String: [[String: Any]]] ?? [:] {
             connections[source] = list.compactMap { c in
                 guard let destination = c["destinationuid"] as? String else { return nil }
-                return Connection(destination: destination, sourceOutput: c["sourceoutputuid"] as? String)
+                return Connection(destination: destination, sourceOutput: ConnectionOutput(plistValue: c["sourceoutputuid"] as? String))
             }
         }
 

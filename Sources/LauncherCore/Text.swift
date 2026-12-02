@@ -34,24 +34,40 @@ public enum Matcher {
 }
 
 /// Alfred's "escaping" bit mask for `{query}` substitution inside scripts.
-public enum Escaping {
-    private static let table: [(bit: Int, chars: Set<Character>)] = [
-        (1, [" "]),
-        (2, ["`"]),
-        (4, ["\""]),
-        (8, ["(", ")", "[", "]", "{", "}"]),
-        (16, [";"]),
-        (32, ["$"]),
-        (128, ["'"]),
+public struct Escaping: OptionSet, Sendable {
+    public let rawValue: Int
+
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let spaces = Escaping(rawValue: 1)
+    public static let backquotes = Escaping(rawValue: 2)
+    public static let doubleQuotes = Escaping(rawValue: 4)
+    public static let brackets = Escaping(rawValue: 8)
+    public static let semicolons = Escaping(rawValue: 16)
+    public static let dollars = Escaping(rawValue: 32)
+    public static let backslashes = Escaping(rawValue: 64)
+    public static let singleQuotes = Escaping(rawValue: 128)
+
+    public static let shellDefault: Escaping = [.backslashes, .dollars, .doubleQuotes, .backquotes]
+    public static let osaScriptDefault: Escaping = [.backslashes, .doubleQuotes]
+
+    private static let escapedCharacters: [(option: Escaping, chars: Set<Character>)] = [
+        (.spaces, [" "]),
+        (.backquotes, ["`"]),
+        (.doubleQuotes, ["\""]),
+        (.brackets, ["(", ")", "[", "]", "{", "}"]),
+        (.semicolons, [";"]),
+        (.dollars, ["$"]),
+        (.singleQuotes, ["'"]),
     ]
 
-    public static func escape(_ text: String, mask: Int) -> String {
-        guard mask != 0 else { return text }
+    public func escape(_ text: String) -> String {
+        guard !isEmpty else { return text }
         var out = ""
         for c in text {
             if c == "\\" {
-                out += mask & 64 != 0 ? "\\\\" : "\\"
-            } else if table.contains(where: { mask & $0.bit != 0 && $0.chars.contains(c) }) {
+                out += contains(.backslashes) ? "\\\\" : "\\"
+            } else if Self.escapedCharacters.contains(where: { contains($0.option) && $0.chars.contains(c) }) {
                 out += "\\\(c)"
             } else {
                 out.append(c)

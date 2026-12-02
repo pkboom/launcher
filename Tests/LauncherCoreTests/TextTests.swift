@@ -14,11 +14,12 @@ final class TextTests: XCTestCase {
         XCTAssertEqual(Matcher.filter(["prod", "dev"], query: "", keepOrder: true) { $0 }, ["prod", "dev"])
     }
 
-    func testEscapingMask102EscapesShellSpecials() {
-        // 102 = backquotes | double quotes | dollars | backslashes (Alfred's bash default)
-        XCTAssertEqual(Escaping.escape(#"a "b" $c `d` \e f"#, mask: 102), #"a \"b\" \$c \`d\` \\e f"#)
-        XCTAssertEqual(Escaping.escape("a b", mask: 0), "a b")
-        XCTAssertEqual(Escaping.escape("a b;c", mask: 1 | 16), #"a\ b\;c"#)
+    func testShellDefaultEscapingEscapesShellSpecials() {
+        XCTAssertEqual(Escaping.shellDefault.rawValue, 102)
+        XCTAssertEqual(Escaping.osaScriptDefault.rawValue, 68)
+        XCTAssertEqual(Escaping.shellDefault.escape(#"a "b" $c `d` \e f"#), #"a \"b\" \$c \`d\` \\e f"#)
+        XCTAssertEqual(Escaping().escape("a b"), "a b")
+        XCTAssertEqual(Escaping([.spaces, .semicolons]).escape("a b;c"), #"a\ b\;c"#)
     }
 
     func testTemplateRendersQueryAndVariables() {
@@ -118,7 +119,7 @@ final class ScriptRunnerTests: XCTestCase {
         let argv = try await ScriptRunner.run(ScriptSpec(type: 5, script: "printf %s \"$1\""), argument: "a b", directory: dir, environment: env)
         XCTAssertEqual(argv.stdout, "a b")
         let sub = try await ScriptRunner.run(
-            ScriptSpec(type: 0, script: "printf %s \"{query}\"", argumentMode: 0, escaping: 102),
+            ScriptSpec(type: 0, script: "printf %s \"{query}\"", argumentMode: 0, escaping: .shellDefault),
             argument: #"x "$HOME" `y`"#, directory: dir, environment: env
         )
         XCTAssertEqual(sub.stdout, #"x "$HOME" `y`"#)

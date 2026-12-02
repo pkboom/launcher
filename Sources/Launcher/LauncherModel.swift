@@ -1,11 +1,17 @@
 import AppKit
 import LauncherCore
 
-/// State behind the launcher window: query, results, selection.
 @MainActor
 final class LauncherModel: ObservableObject {
+    static let maxResults = 20
+
+    var lineCount: Int { 1 + query.filter(\.isNewline).count }
     @Published var query = "" {
-        didSet { if query != oldValue { refresh() } }
+        didSet {
+            guard query != oldValue else { return }
+            if 1 + oldValue.filter(\.isNewline).count != lineCount { onResultsChanged() }
+            refresh()
+        }
     }
     @Published private(set) var results: [ResultItem] = []
     @Published var selection = 0
@@ -44,7 +50,7 @@ final class LauncherModel: ObservableObject {
         searchTask = Task {
             let items = await engine.results(for: q, context: ctx)
             guard current == generation, !Task.isCancelled else { return }
-            results = Array(items.prefix(engine.config.maxResults))
+            results = Array(items.prefix(Self.maxResults))
             selection = 0
             onResultsChanged()
         }
@@ -58,7 +64,7 @@ final class LauncherModel: ObservableObject {
     func submit(index: Int? = nil) {
         let i = index ?? selection
         guard results.indices.contains(i) else { return }
-        let (outcome, _) = engine.perform(results[i])
+        let (outcome, _) = engine.perform(results[i], query: context == nil ? query : nil)
         switch outcome {
         case .setQuery(let text): setQueryMovingCursor(text)
         case .hide: onHide()

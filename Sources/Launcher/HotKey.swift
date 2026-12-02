@@ -1,6 +1,11 @@
 import Carbon
 import LauncherCore
 
+enum HotKeyError: Error {
+    case unknownKey(String)
+    case rejected(OSStatus)
+}
+
 /// A system-wide hotkey through Carbon's RegisterEventHotKey (no Accessibility permission needed).
 @MainActor
 final class HotKey {
@@ -17,10 +22,9 @@ final class HotKey {
         }, 1, &spec, nil, &handlerRef)
     }
 
-    /// Registers the hotkey, replacing any previous one. Returns false if the key is invalid or taken.
-    func register(_ config: HotKeyConfig) -> Bool {
+    func register(_ config: HotKeyConfig) throws(HotKeyError) {
         unregister()
-        guard let code = KeyCodes.code(for: config.key) else { return false }
+        guard let code = KeyCodes.code(for: config.key) else { throw HotKeyError.unknownKey(config.key) }
         var modifiers: UInt32 = 0
         for name in config.modifiers.map({ $0.lowercased() }) {
             switch name {
@@ -33,7 +37,7 @@ final class HotKey {
         }
         let id = EventHotKeyID(signature: OSType(0x4C4E_4348), id: 1)
         let status = RegisterEventHotKey(UInt32(code), modifiers, id, GetApplicationEventTarget(), 0, &hotKeyRef)
-        return status == noErr
+        guard status == noErr else { throw HotKeyError.rejected(status) }
     }
 
     func unregister() {

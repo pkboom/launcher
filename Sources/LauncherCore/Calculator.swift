@@ -12,16 +12,17 @@ public enum Calculator {
         if explicit { text.removeFirst() }
         guard !text.isEmpty else { return nil }
 
-        // Without "=", require a number plus an operator or function, so "todo" or "42" don't count.
-        if !explicit {
-            guard text.contains(where: \.isNumber) else { return nil }
-            let hasOperator = text.dropFirst().contains { "+-*/%^×÷(".contains($0) }
-            guard hasOperator || functions.keys.contains(where: { text.lowercased().hasPrefix($0 + "(") }) else { return nil }
-        }
+        guard explicit || looksLikeCalculation(text) else { return nil }
 
         var parser = Parser(text)
         guard let value = try? parser.parse(), value.isFinite else { return nil }
         return format(value)
+    }
+
+    private static func looksLikeCalculation(_ text: String) -> Bool {
+        guard text.contains(where: \.isNumber) else { return false }
+        let hasOperator = text.dropFirst().contains { "+-*/%^×÷(".contains($0) }
+        return hasOperator || functions.keys.contains { text.lowercased().hasPrefix($0 + "(") }
     }
 
     public static func format(_ value: Double) -> String {
@@ -47,12 +48,6 @@ public enum Calculator {
 
     struct ParseError: Error {}
 
-    /// Recursive-descent parser. Grammar:
-    /// expression = term (("+" | "-") term)*
-    /// term       = unary (("*" | "/" | "%") unary)*
-    /// unary      = "-" unary | "+" unary | power
-    /// power      = primary ("^" unary)?
-    /// primary    = number | constant | function "(" expression ")" | "(" expression ")"
     struct Parser {
         private let chars: [Character]
         private var index = 0
@@ -138,7 +133,6 @@ public enum Calculator {
             throw ParseError()
         }
 
-        /// The next non-space character, without consuming it.
         private mutating func peek() -> Character? {
             skipSpaces()
             return index < chars.count ? chars[index] : nil

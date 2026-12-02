@@ -33,7 +33,6 @@ public enum FaviconStore {
     }
 
     private static func fetch(_ host: String) async {
-        // Prefer the large touch icon, then the classic favicon.
         let candidates = ["apple-touch-icon.png", "apple-touch-icon-precomposed.png", "favicon.ico"]
         var request = URLRequest(url: URL(string: "https://\(host)/")!, timeoutInterval: 8)
         request.setValue("Mozilla/5.0 (Macintosh) Launcher", forHTTPHeaderField: "User-Agent")
@@ -46,7 +45,6 @@ public enum FaviconStore {
             try? png.write(to: directory.appendingPathComponent("\(host).png"), options: .atomic)
             return
         }
-        // Some sites only name their icon in the page's <link rel="icon"> tags.
         request.url = URL(string: "https://\(host)/")
         guard let (html, _) = try? await URLSession.shared.data(for: request) else { return }
         for href in iconLinks(in: String(decoding: html, as: UTF8.self)) {
@@ -61,7 +59,6 @@ public enum FaviconStore {
         }
     }
 
-    /// Icon hrefs from `<link>` tags, best first: touch icons, then larger sizes, PNG before SVG.
     static func iconLinks(in html: String) -> [String] {
         guard let tag = try? NSRegularExpression(pattern: #"<link\b[^>]*>"#, options: .caseInsensitive) else { return [] }
         func attribute(_ name: String, _ text: String) -> String? {
@@ -85,7 +82,6 @@ public enum FaviconStore {
         return found.sorted { $0.score > $1.score }.map(\.href)
     }
 
-    /// Converts any image format to PNG, picking the largest representation in an .ico file.
     private static func pngData(_ data: Data) -> Data? {
         guard let image = NSImage(data: data) else { return nil }
         let reps = image.representations.compactMap { $0 as? NSBitmapImageRep }

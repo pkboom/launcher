@@ -1,5 +1,3 @@
-// Renders Resources/AppIcon.icns: a magnifying glass with a "›" prompt in the lens.
-// Run with: swift scripts/make-icon.swift
 import AppKit
 
 func render(size: CGFloat) -> NSBitmapImageRep {
@@ -9,16 +7,16 @@ func render(size: CGFloat) -> NSBitmapImageRep {
     )!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    let s = size / 1024  // design on a 1024 grid
+    let scale = size / 1024
 
     // macOS icon tile: 824pt rounded square centered in 1024, with a soft shadow.
-    let tile = NSRect(x: 100 * s, y: 100 * s, width: 824 * s, height: 824 * s)
-    let shape = NSBezierPath(roundedRect: tile, xRadius: 185 * s, yRadius: 185 * s)
+    let tile = NSRect(x: 100 * scale, y: 100 * scale, width: 824 * scale, height: 824 * scale)
+    let shape = NSBezierPath(roundedRect: tile, xRadius: 185 * scale, yRadius: 185 * scale)
     NSGraphicsContext.saveGraphicsState()
     let shadow = NSShadow()
     shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
-    shadow.shadowBlurRadius = 24 * s
-    shadow.shadowOffset = NSSize(width: 0, height: -10 * s)
+    shadow.shadowBlurRadius = 24 * scale
+    shadow.shadowOffset = NSSize(width: 0, height: -10 * scale)
     shadow.set()
     NSColor.black.setFill()
     shape.fill()
@@ -29,35 +27,32 @@ func render(size: CGFloat) -> NSBitmapImageRep {
         NSColor(srgbRed: 0.36, green: 0.27, blue: 0.93, alpha: 1),
     ])!.draw(in: shape, angle: -60)
 
-    // Subtle top highlight.
     NSGraphicsContext.saveGraphicsState()
     shape.addClip()
     NSGradient(colors: [NSColor.white.withAlphaComponent(0.18), NSColor.white.withAlphaComponent(0)])!
         .draw(in: NSRect(x: tile.minX, y: tile.midY, width: tile.width, height: tile.height / 2), angle: -90)
     NSGraphicsContext.restoreGraphicsState()
 
-    // Magnifying glass: ring and handle.
     NSColor.white.setStroke()
-    let center = NSPoint(x: 455 * s, y: 565 * s)
-    let radius: CGFloat = 205 * s
+    let center = NSPoint(x: 455 * scale, y: 565 * scale)
+    let radius: CGFloat = 205 * scale
     let ring = NSBezierPath(ovalIn: NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-    ring.lineWidth = 62 * s
+    ring.lineWidth = 62 * scale
     ring.stroke()
 
     let handle = NSBezierPath()
     let angle = -CGFloat.pi / 4
-    handle.move(to: NSPoint(x: center.x + cos(angle) * (radius + 20 * s), y: center.y + sin(angle) * (radius + 20 * s)))
-    handle.line(to: NSPoint(x: center.x + cos(angle) * (radius + 215 * s), y: center.y + sin(angle) * (radius + 215 * s)))
-    handle.lineWidth = 92 * s
+    handle.move(to: NSPoint(x: center.x + cos(angle) * (radius + 20 * scale), y: center.y + sin(angle) * (radius + 20 * scale)))
+    handle.line(to: NSPoint(x: center.x + cos(angle) * (radius + 215 * scale), y: center.y + sin(angle) * (radius + 215 * scale)))
+    handle.lineWidth = 92 * scale
     handle.lineCapStyle = .round
     handle.stroke()
 
-    // "›" prompt inside the lens.
     let chevron = NSBezierPath()
-    chevron.move(to: NSPoint(x: center.x - 62 * s, y: center.y + 82 * s))
-    chevron.line(to: NSPoint(x: center.x + 38 * s, y: center.y))
-    chevron.line(to: NSPoint(x: center.x - 62 * s, y: center.y - 82 * s))
-    chevron.lineWidth = 48 * s
+    chevron.move(to: NSPoint(x: center.x - 62 * scale, y: center.y + 82 * scale))
+    chevron.line(to: NSPoint(x: center.x + 38 * scale, y: center.y))
+    chevron.line(to: NSPoint(x: center.x - 62 * scale, y: center.y - 82 * scale))
+    chevron.lineWidth = 48 * scale
     chevron.lineCapStyle = .round
     chevron.lineJoinStyle = .round
     chevron.stroke()

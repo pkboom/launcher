@@ -2,7 +2,6 @@ import AppKit
 import LauncherCore
 import SwiftUI
 
-/// Alfred-style workflow editor: workflow list on the left, node canvas on the right.
 struct WorkflowEditorView: View {
     @ObservedObject var model: WorkflowEditorModel
     @ObservedObject var settings: SettingsModel
@@ -22,7 +21,7 @@ struct WorkflowEditorView: View {
         }
         .sheet(item: Binding(get: { editingNode.map(NodeID.init) }, set: { editingNode = $0?.id })) { id in
             if let object = model.document?.object(id.id) {
-                ObjectEditorSheet(object: object) { config in
+                ObjectEditorSheet(object: object, directory: model.document?.directory) { config in
                     model.edit { $0.updateConfig(id.id, config) }
                 }
             }
@@ -45,8 +44,6 @@ struct WorkflowEditorView: View {
             Text(model.error ?? "")
         }
     }
-
-    // MARK: Sidebar
 
     private var sidebar: some View {
         VStack(spacing: 0) {
@@ -79,8 +76,6 @@ struct WorkflowEditorView: View {
             .padding(6)
         }
     }
-
-    // MARK: Detail
 
     @ViewBuilder
     private var detail: some View {
@@ -171,7 +166,6 @@ private struct NodeID: Identifiable {
     let id: String
 }
 
-/// Bundle ID and workflow-wide variables.
 struct WorkflowDetails: View {
     @ObservedObject var model: WorkflowEditorModel
     @State private var rows: [KeyValueRow] = []
@@ -200,7 +194,6 @@ struct WorkflowDetails: View {
     }
 }
 
-/// The folders Launcher loads workflows from.
 struct FolderList: View {
     @ObservedObject var settings: SettingsModel
     @State private var selection: Int?

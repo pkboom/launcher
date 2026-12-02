@@ -64,7 +64,6 @@ public struct Config: Codable, Equatable, Sendable {
     public var webSearches: [WebSearch]
     /// "iTerm" or "Terminal", used by Terminal Command workflow actions.
     public var terminal: String
-    public var maxResults: Int
 
     public static let defaultLocalWorkflows = "~/Library/Application Support/Launcher/workflows"
 
@@ -74,14 +73,12 @@ public struct Config: Codable, Equatable, Sendable {
         webSearches: [WebSearch] = [
             WebSearch(keyword: "g", title: "Google", url: "https://www.google.com/search?q={query}", fallback: true),
         ],
-        terminal: String = "Terminal",
-        maxResults: Int = 20
+        terminal: String = "Terminal"
     ) {
         self.hotKey = hotKey
         self.workflowDirectories = workflowDirectories
         self.webSearches = webSearches
         self.terminal = terminal
-        self.maxResults = maxResults
     }
 
     public init(from decoder: Decoder) throws {
@@ -91,7 +88,6 @@ public struct Config: Codable, Equatable, Sendable {
         workflowDirectories = try c.decodeIfPresent([String].self, forKey: .workflowDirectories) ?? d.workflowDirectories
         webSearches = try c.decodeIfPresent([WebSearch].self, forKey: .webSearches) ?? d.webSearches
         terminal = try c.decodeIfPresent(String.self, forKey: .terminal) ?? d.terminal
-        maxResults = try c.decodeIfPresent(Int.self, forKey: .maxResults) ?? d.maxResults
     }
 
     public var workflowURLs: [URL] {
@@ -112,13 +108,14 @@ public enum ConfigStore {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try encoder.encode(config).write(to: url, options: .atomic)
+        // Resolve first: an atomic write renames over the path and would replace a symlink.
+        try encoder.encode(config).write(to: url.resolvingSymlinksInPath(), options: .atomic)
     }
 
-    /// Loads the config, creating it from Alfred's preferences (or defaults) on first run.
+    /// Loads the config, writing the defaults on first run.
     public static func loadOrCreate(at url: URL = defaultURL) throws -> Config {
         if FileManager.default.fileExists(atPath: url.path) { return try load(from: url) }
-        let config = AlfredImporter().makeConfig() ?? Config()
+        let config = Config()
         try save(config, to: url)
         return config
     }

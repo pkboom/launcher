@@ -16,9 +16,8 @@ public struct ScriptFilterOutput: Equatable, Sendable {
     public var variables: [String: String]
 
     public static func parse(_ text: String, relativeTo directory: URL) -> ScriptFilterOutput? {
-        // Tolerate log lines printed before the JSON.
-        guard let start = text.firstIndex(of: "{"),
-              let data = String(text[start...]).data(using: .utf8),
+        guard let jsonStart = text.firstIndex(of: "{"),
+              let data = String(text[jsonStart...]).data(using: .utf8),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return nil }
 

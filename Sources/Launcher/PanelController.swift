@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import LauncherCore
 import SwiftUI
 
@@ -7,7 +8,6 @@ final class LauncherPanel: NSPanel {
     override var canBecomeMain: Bool { true }
 }
 
-/// Owns the floating launcher window.
 @MainActor
 final class PanelController: NSObject, NSWindowDelegate {
     let panel: LauncherPanel
@@ -24,7 +24,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         )
         super.init()
 
-        // Transparent window; LauncherView draws the rounded background and the shadow follows its shape.
         panel.isOpaque = false
         panel.hasShadow = true
         panel.isMovable = false
@@ -39,11 +38,14 @@ final class PanelController: NSObject, NSWindowDelegate {
         model.onHide = { [weak self] in self?.hide() }
         model.onResultsChanged = { [weak self] in self?.layout() }
 
-        // ⌘1…⌘9 run the matching row; ⌘, opens Settings.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panel.isKeyWindow,
-                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function]) == .command
             else { return event }
+            if Int(event.keyCode) == kVK_Return || Int(event.keyCode) == kVK_ANSI_KeypadEnter {
+                self.model.submit(index: 1)
+                return nil
+            }
             let key = event.charactersIgnoringModifiers ?? ""
             if key == "," {
                 self.hide()
@@ -78,9 +80,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         model.clear()
     }
 
-    /// Sizes the window to the result count, keeping its top edge fixed.
     func layout(reposition: Bool = false) {
-        let height = Layout.height(rows: model.results.count)
+        let height = Layout.height(rows: model.results.count, lines: model.lineCount)
         var frame = panel.frame
         if reposition || !panel.isVisible {
             let mouse = NSEvent.mouseLocation

@@ -1,7 +1,6 @@
 import AppKit
 import LauncherCore
 
-/// One workflow folder shown in the editor's sidebar.
 struct WorkflowEntry: Identifiable, Hashable {
     let directory: URL
     let name: String
@@ -14,7 +13,6 @@ struct WorkflowEntry: Identifiable, Hashable {
     }
 }
 
-/// State for the visual workflow editor. Every change is written to info.plist right away.
 @MainActor
 final class WorkflowEditorModel: ObservableObject {
     @Published private(set) var entries: [WorkflowEntry] = []
@@ -23,12 +21,10 @@ final class WorkflowEditorModel: ObservableObject {
     }
     @Published private(set) var document: WorkflowDocument?
     @Published var selection: Set<String> = []
-    /// The object most recently added, so the editor can open it for editing.
     private(set) var lastAdded: String?
     @Published var error: String?
 
     var folders: [URL] = []
-    /// Called after each save so the launcher reloads workflows.
     var onSaved: () -> Void = {}
 
     func reload(folders: [URL]) {
@@ -60,8 +56,6 @@ final class WorkflowEditorModel: ObservableObject {
         }
     }
 
-    // MARK: Workflows
-
     func createWorkflow(named name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
@@ -92,9 +86,6 @@ final class WorkflowEditorModel: ObservableObject {
         }
     }
 
-    // MARK: Editing
-
-    /// Applies a change to the open document and saves it.
     func edit(_ change: (inout WorkflowDocument) -> Void) {
         guard var doc = document else { return }
         change(&doc)
@@ -118,7 +109,6 @@ final class WorkflowEditorModel: ObservableObject {
 
     func addObject(type: String) {
         guard let doc = document else { return }
-        // Place new nodes to the right of the rightmost node.
         let frames = doc.objects.map { NodeGeometry.frame(for: $0, in: doc) }
         let x = (frames.map(\.maxX).max() ?? 0) + 60
         let y = frames.map(\.minY).min() ?? 40
@@ -128,7 +118,6 @@ final class WorkflowEditorModel: ObservableObject {
         lastAdded = uid
     }
 
-    /// Click selection. With ⇧ or ⌘ held, adds or removes the object instead of replacing the selection.
     func click(_ uid: String) {
         let flags = NSEvent.modifierFlags
         if flags.contains(.shift) || flags.contains(.command) {
@@ -145,7 +134,6 @@ final class WorkflowEditorModel: ObservableObject {
         selection = []
     }
 
-    /// Moves several nodes without saving: each to its drag origin plus `offset`.
     func moveLive(_ origins: [String: CGPoint], by offset: CGSize) {
         guard var doc = document else { return }
         for (uid, origin) in origins {

@@ -9,24 +9,25 @@ final class Recorder: SystemActions, EngineHost {
     var terminalCommands: [(command: String, app: String)] = []
     var presented: [InputContext] = []
     var searches: [String] = []
+    var systemCommands: [SystemCommand] = []
 
     func open(_ url: URL) { opened.append(url) }
     func copy(_ text: String) { copied.append(text) }
     func notify(title: String, text: String) { notifications.append((title, text)) }
     func runInTerminal(_ command: String, app: String) { terminalCommands.append((command, app)) }
+    func run(_ command: SystemCommand) { systemCommands.append(command) }
     func presentInput(_ context: InputContext) { presented.append(context) }
     func search(_ query: String) { searches.append(query) }
 }
 
-/// Builds workflow folders shaped like the user's real Alfred workflows.
 enum Fixture {
     static func object(_ uid: String, _ type: String, _ config: [String: Any]) -> [String: Any] {
         ["uid": uid, "type": "alfred.workflow.\(type)", "config": config]
     }
 
-    static func link(_ destination: String, from output: String? = nil) -> [String: Any] {
+    static func link(_ destination: String, from output: ConnectionOutput = .main) -> [String: Any] {
         var d: [String: Any] = ["destinationuid": destination, "modifiers": 0]
-        if let output { d["sourceoutputuid"] = output }
+        if let uid = output.plistValue { d["sourceoutputuid"] = uid }
         return d
     }
 
@@ -46,7 +47,12 @@ enum Fixture {
     }
 
     static func makeAll(in root: URL) throws {
-        // aws: list filter → conditional → (open URL | script → notification)
+        try writeAWSFixture(in: root)
+        try writeChainFixture(in: root)
+        try writeEndFixture(in: root)
+    }
+
+    static func writeAWSFixture(in root: URL) throws {
         try write(
             in: root, folder: "aws", bundleID: "t.aws", name: "aws",
             objects: [
@@ -71,13 +77,14 @@ enum Fixture {
             ],
             connections: [
                 "LF": [link("COND")],
-                "COND": [link("URL", from: "C1"), link("SH", from: "C2"), link("ALFRED")],
+                "COND": [link("URL", from: .condition(uid: "C1")), link("SH", from: .condition(uid: "C2")), link("ALFRED")],
                 "SH": [link("NOTE")],
             ],
             variables: ["page": "profiles", "region": "ca"]
         )
+    }
 
-        // InboxMonster-style: list filter → argument("") → keyword-less script filter → script
+    static func writeChainFixture(in root: URL) throws {
         try write(
             in: root, folder: "chain", bundleID: "t.chain", name: "Chain",
             objects: [
@@ -90,7 +97,7 @@ enum Fixture {
                     "script": #"printf '{"items":[{"title":"main","arg":"main-%s"},{"title":"dev","arg":"dev"},{"title":"more","valid":false,"autocomplete":"m"}]}' "$1""#,
                 ]),
                 object("RUN", "action.script", [
-                    "type": 0, "scriptargtype": 0, "escaping": 102,
+                    "type": 0, "scriptargtype": 0, "escaping": Escaping.shellDefault.rawValue,
                     "script": #"echo "ran {query} $mode""#,
                 ]),
                 object("NOTE", "output.notification", ["title": "Done", "text": "{query}"]),
@@ -99,8 +106,9 @@ enum Fixture {
                 "LF": [link("ARG")], "ARG": [link("SF")], "SF": [link("RUN")], "RUN": [link("NOTE")],
             ]
         )
+    }
 
-        // Keyword without argument, and keyword with required argument → terminal command.
+    static func writeEndFixture(in root: URL) throws {
         try write(
             in: root, folder: "end", bundleID: "t.end", name: "End",
             objects: [
@@ -141,6 +149,7 @@ final class EngineTests: XCTestCase {
         ]
         engine = Engine(config: config, system: recorder, supportDirectory: root.appendingPathComponent("support"))
         engine.host = recorder
+        engine.appFolders = []
         engine.reloadWorkflows()
     }
 
@@ -265,8 +274,38 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(keyword.first?.title, "Search Google for '2+2'", "a keyword wins over the calculator")
     }
 
+    func testShutdownMatchesByPrefix() async {
+        let results = await engine.results(for: "sh")
+        let shutdown = try? XCTUnwrap(results.first { $0.action == .system(.shutDown) })
+        XCTAssertNotNil(shutdown)
+        let outcome = await run(shutdown!)
+        XCTAssertEqual(outcome, .hide)
+        XCTAssertEqual(recorder.systemCommands, [.shutDown])
+        let down = await engine.results(for: "down")
+        XCTAssertEqual(down.map(\.action), [.system(.shutDown)])
+    }
+
+    func testPickedResultRanksFirstForThatQuery() async throws {
+        engine.appFolders = [URL(fileURLWithPath: "/System/Applications/Shortcuts.app")]
+        let before = await engine.results(for: "sh")
+        XCTAssertEqual(before.map(\.action).first, .openURL(URL(fileURLWithPath: "/System/Applications/Shortcuts.app")))
+        let shutdown = try XCTUnwrap(before.first { $0.action == .system(.shutDown) })
+        _ = engine.perform(shutdown, query: "sh")
+        let after = await engine.results(for: "sh")
+        XCTAssertEqual(after.first?.action, .system(.shutDown))
+        let other = await engine.results(for: "shor")
+        XCTAssertEqual(other.first?.title, "Shortcuts")
+
+        let reloaded = Engine(config: engine.config, system: recorder, supportDirectory: root.appendingPathComponent("support"))
+        reloaded.appFolders = engine.appFolders
+        let persisted = await reloaded.results(for: "sh")
+        XCTAssertEqual(persisted.first?.action, .system(.shutDown))
+    }
+
     func testEmptyQueryHasNoResults() async {
         let results = await engine.results(for: "  ")
         XCTAssertTrue(results.isEmpty)
+        let newline = await engine.results(for: "\n")
+        XCTAssertTrue(newline.isEmpty)
     }
 }

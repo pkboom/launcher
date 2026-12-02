@@ -8,6 +8,7 @@ public protocol SystemActions: AnyObject {
     func copy(_ text: String)
     func notify(title: String, text: String)
     func runInTerminal(_ command: String, app: String)
+    func run(_ command: SystemCommand)
 }
 
 @MainActor
@@ -66,7 +67,12 @@ public final class LiveSystemActions: SystemActions {
         }
     }
 
-    /// Runs AppleScript with arguments passed through argv, so no string escaping is needed.
+    public func run(_ command: SystemCommand) {
+        switch command {
+        case .shutDown: Self.osascript(#"tell application "System Events" to shut down"#)
+        }
+    }
+
     static func osascript(_ source: String, _ arguments: String...) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")

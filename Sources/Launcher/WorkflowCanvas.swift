@@ -1,37 +1,31 @@
 import AppKit
+import Carbon.HIToolbox
 import LauncherCore
 import SwiftUI
 
-/// Sizes and port positions of nodes on the canvas.
 enum NodeGeometry {
     static let width: CGFloat = 170
     static let height: CGFloat = 66
     static let headerHeight: CGFloat = 48
     static let rowHeight: CGFloat = 30
 
-    /// Output ports of an object. A conditional has one per condition plus "else"; other objects have one.
-    /// The operator symbol for each Alfred conditional match mode.
-    static let operators = ["=", "≠", ">", "<", "~", "∋", "^", "$"]
-
-    static func outputs(of object: WorkflowObject) -> [(id: String?, label: String)] {
+    static func outputs(of object: WorkflowObject) -> [(id: ConnectionOutput, label: String)] {
         conditionRows(of: object).map { ($0.id, $0.label) }
     }
 
-    /// One row per output: the condition's label, its rule ("= vpn"), and whether it's the else row.
-    static func conditionRows(of object: WorkflowObject) -> [(id: String?, label: String, rule: String, isElse: Bool)] {
-        guard object.kind == .conditional else { return [(nil, "", "", false)] }
+    static func conditionRows(of object: WorkflowObject) -> [(id: ConnectionOutput, label: String, rule: String, isElse: Bool)] {
+        guard object.kind == .conditional else { return [(.main, "", "", false)] }
         let conditions = object.config["conditions"] as? [[String: Any]] ?? []
-        var rows: [(String?, String, String, Bool)] = conditions.map { c in
+        var rows: [(ConnectionOutput, String, String, Bool)] = conditions.map { c in
             let match = c["matchstring"] as? String ?? ""
-            let mode = (c["matchmode"] as? NSNumber)?.intValue ?? 0
             let input = (c["inputstring"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            let op = operators.indices.contains(mode) ? operators[mode] : "?"
+            let op = ConditionMatchMode(condition: c).symbol
             let rule = [input, op, match.isEmpty ? "\"\"" : match].compactMap { $0 }.joined(separator: " ")
             let label = (c["outputlabel"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? match
-            return (c["uid"] as? String, label, rule, false)
+            return (ConnectionOutput(plistValue: c["uid"] as? String), label, rule, false)
         }
         if !object.bool("hideelse") {
-            rows.append((nil, object.string("elselabel").isEmpty ? "else" : object.string("elselabel"), "otherwise", true))
+            rows.append((.main, object.string("elselabel").isEmpty ? "else" : object.string("elselabel"), "otherwise", true))
         }
         return rows
     }
@@ -46,13 +40,12 @@ enum NodeGeometry {
         return CGRect(origin: origin, size: CGSize(width: width, height: height))
     }
 
-    static func outputPoint(frame: CGRect, object: WorkflowObject, output: String?) -> CGPoint {
+    static func outputPoint(frame: CGRect, object: WorkflowObject, output: ConnectionOutput) -> CGPoint {
         guard object.kind == .conditional else { return CGPoint(x: frame.maxX, y: frame.midY) }
         let index = outputs(of: object).firstIndex { $0.id == output } ?? 0
         return CGPoint(x: frame.maxX, y: frame.minY + headerHeight + (CGFloat(index) + 0.5) * rowHeight)
     }
 
-    /// Where incoming connections attach: the header's middle for a conditional, else the node's middle.
     static func inputPoint(frame: CGRect, object: WorkflowObject) -> CGPoint {
         object.kind == .conditional
             ? CGPoint(x: frame.minX, y: frame.minY + headerHeight / 2)
@@ -64,7 +57,6 @@ enum NodeGeometry {
     }
 }
 
-/// Display name, symbol, color, and one-line summary for each object type.
 struct NodeStyle {
     let title: String
     let symbol: String
@@ -119,11 +111,10 @@ enum ScriptLanguage {
         all.first { $0.type == type }?.name ?? "type \(type)"
     }
 
-    /// Alfred's default escaping when the script embeds `{query}`.
-    static func defaultEscaping(for type: Int) -> Int {
+    static func defaultEscaping(for type: Int) -> Escaping {
         switch type {
-        case 6, 7: return 68  // double quotes and backslashes
-        default: return 102  // backquotes, double quotes, dollars, backslashes
+        case 6, 7: return .osaScriptDefault
+        default: return .shellDefault
         }
     }
 }
@@ -131,13 +122,11 @@ enum ScriptLanguage {
 struct WorkflowCanvas: View {
     @ObservedObject var model: WorkflowEditorModel
     @Binding var editingNode: String?
-    /// Start positions of the nodes being moved, by UID.
     @State private var dragOrigins: [String: CGPoint]?
-    /// The rubber-band selection rectangle, and the selection when it started.
     @State private var marquee: CGRect?
     @State private var marqueeBase: Set<String> = []
     @State private var keyMonitor: Any?
-    @State private var linkDrag: (source: String, output: String?, from: CGPoint, to: CGPoint)?
+    @State private var linkDrag: (source: String, output: ConnectionOutput, from: CGPoint, to: CGPoint)?
 
     var body: some View {
         if let doc = model.document {
@@ -200,7 +189,6 @@ struct WorkflowCanvas: View {
             .onEnded { _ in marquee = nil }
     }
 
-    /// Delete removes the selection and Esc clears it. Ignored while typing in a field or a sheet is open.
     private func installKeys() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [model] event in
@@ -209,12 +197,12 @@ struct WorkflowCanvas: View {
             else { return event }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if flags.isDisjoint(with: [.command, .option, .control]) {
-                switch event.keyCode {
-                case 51, 117:  // Delete, Forward Delete
+                switch Int(event.keyCode) {
+                case kVK_Delete, kVK_ForwardDelete:
                     guard !model.selection.isEmpty else { return event }
                     model.deleteSelection()
                     return nil
-                case 53:  // Esc
+                case kVK_Escape:
                     guard !model.selection.isEmpty else { return event }
                     model.selection = []
                     return nil
@@ -235,7 +223,6 @@ struct WorkflowCanvas: View {
         NodeCard(object: object, selected: model.selection.contains(object.uid), hasInput: NodeGeometry.acceptsInput(object))
             .frame(width: frame.width, height: frame.height)
             .overlay(alignment: .topLeading) {
-                // Output ports: drag from one to another node to connect.
                 ForEach(Array(NodeGeometry.outputs(of: object).enumerated()), id: \.offset) { _, output in
                     let point = NodeGeometry.outputPoint(frame: frame, object: object, output: output.id)
                     PortDot(filled: true)
@@ -250,7 +237,6 @@ struct WorkflowCanvas: View {
             .contextMenu { nodeMenu(object, doc: doc) }
     }
 
-    /// Dragging a selected node moves the whole selection; dragging another node selects and moves just it.
     private func moveGesture(_ uid: String, frames: [String: CGRect]) -> some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .named("canvas"))
             .onChanged { value in
@@ -270,7 +256,7 @@ struct WorkflowCanvas: View {
     }
 
     private func linkGesture(
-        source: String, output: String?, from: CGPoint, frames: [String: CGRect], doc: WorkflowDocument
+        source: String, output: ConnectionOutput, from: CGPoint, frames: [String: CGRect], doc: WorkflowDocument
     ) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .named("canvas"))
             .onChanged { value in linkDrag = (source, output, from, value.location) }
@@ -418,7 +404,6 @@ struct ConnectionLayer: View {
 
     private func curve(_ a: CGPoint, _ b: CGPoint) -> Path {
         var path = Path()
-        // Bend in proportion to the distance, so close nodes get a gentle curve instead of an S-loop.
         let dx = b.x - a.x
         let bend = dx > 0 ? min(max(dx * 0.5, 16), 160) : min(max(-dx * 0.5, 60), 200)
         path.move(to: a)

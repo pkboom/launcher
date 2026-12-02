@@ -56,10 +56,8 @@ public struct WorkflowDocument {
 
     public func save() throws {
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-        try data.write(to: directory.appendingPathComponent("info.plist"), options: .atomic)
+        try data.write(to: directory.appendingPathComponent("info.plist").resolvingSymlinksInPath(), options: .atomic)
     }
-
-    // MARK: Workflow fields
 
     public var name: String {
         get { plist["name"] as? String ?? directory.lastPathComponent }
@@ -80,8 +78,6 @@ public struct WorkflowDocument {
         get { (plist["variables"] as? [String: Any] ?? [:]).mapValues { "\($0)" } }
         set { plist["variables"] = newValue }
     }
-
-    // MARK: Objects
 
     public var objects: [WorkflowObject] {
         (plist["objects"] as? [[String: Any]] ?? []).compactMap { raw in
@@ -113,17 +109,20 @@ public struct WorkflowDocument {
         let old = list[i]["config"] as? [String: Any] ?? [:]
         list[i]["config"] = old.merging(config) { $1 }
         plist["objects"] = list
-
-        // A conditional's removed conditions can't keep their connections.
         if list[i]["type"] as? String == "alfred.workflow.utility.conditional" {
-            let ids = Set((config["conditions"] as? [[String: Any]] ?? []).compactMap { $0["uid"] as? String })
-            var all = rawConnections
-            all[uid] = (all[uid] ?? []).filter { c in
-                guard let output = c["sourceoutputuid"] as? String else { return true }
-                return ids.contains(output)
-            }
-            rawConnections = all
+            pruneConnections(ofRemovedConditionsIn: uid)
         }
+    }
+
+    private mutating func pruneConnections(ofRemovedConditionsIn uid: String) {
+        let conditions = object(uid)?.config["conditions"] as? [[String: Any]] ?? []
+        let ids = Set(conditions.compactMap { $0["uid"] as? String })
+        var all = rawConnections
+        all[uid] = (all[uid] ?? []).filter { c in
+            guard let output = c["sourceoutputuid"] as? String else { return true }
+            return ids.contains(output)
+        }
+        rawConnections = all
     }
 
     public mutating func removeObject(_ uid: String) {
@@ -137,8 +136,6 @@ public struct WorkflowDocument {
         plist["uidata"] = ui
     }
 
-    // MARK: Connections
-
     private var rawConnections: [String: [[String: Any]]] {
         get { plist["connections"] as? [String: [[String: Any]]] ?? [:] }
         set { plist["connections"] = newValue.filter { !$0.value.isEmpty } }
@@ -147,37 +144,37 @@ public struct WorkflowDocument {
     public var connections: [String: [Connection]] {
         rawConnections.mapValues { list in
             list.compactMap { c in
-                (c["destinationuid"] as? String).map { Connection(destination: $0, sourceOutput: c["sourceoutputuid"] as? String) }
+                (c["destinationuid"] as? String).map {
+                    Connection(destination: $0, sourceOutput: ConnectionOutput(plistValue: c["sourceoutputuid"] as? String))
+                }
             }
         }
     }
 
-    public mutating func connect(from source: String, to destination: String, output: String? = nil) {
+    public mutating func connect(from source: String, to destination: String, output: ConnectionOutput = .main) {
         guard source != destination else { return }
         var all = rawConnections
         var list = all[source] ?? []
         let exists = list.contains {
-            $0["destinationuid"] as? String == destination && $0["sourceoutputuid"] as? String == output
+            $0["destinationuid"] as? String == destination && $0["sourceoutputuid"] as? String == output.plistValue
         }
         guard !exists else { return }
         var link: [String: Any] = [
             "destinationuid": destination, "modifiers": 0, "modifiersubtext": "", "vitoclose": false,
         ]
-        if let output { link["sourceoutputuid"] = output }
+        if let uid = output.plistValue { link["sourceoutputuid"] = uid }
         list.append(link)
         all[source] = list
         rawConnections = all
     }
 
-    public mutating func disconnect(from source: String, to destination: String, output: String?) {
+    public mutating func disconnect(from source: String, to destination: String, output: ConnectionOutput = .main) {
         var all = rawConnections
         all[source] = (all[source] ?? []).filter {
-            !($0["destinationuid"] as? String == destination && $0["sourceoutputuid"] as? String == output)
+            !($0["destinationuid"] as? String == destination && $0["sourceoutputuid"] as? String == output.plistValue)
         }
         rawConnections = all
     }
-
-    // MARK: Layout
 
     public func position(of uid: String) -> CGPoint? {
         guard let d = (plist["uidata"] as? [String: Any])?[uid] as? [String: Any],
@@ -196,8 +193,6 @@ public struct WorkflowDocument {
         plist["uidata"] = ui
     }
 
-    // MARK: Defaults
-
     public static func defaultConfig(for type: String) -> [String: Any] {
         switch type {
         case "alfred.workflow.input.keyword":
@@ -210,13 +205,13 @@ public struct WorkflowDocument {
         case "alfred.workflow.input.scriptfilter":
             return [
                 "keyword": "", "withspace": true, "argumenttype": 1, "title": "", "subtext": "",
-                "type": 0, "script": "", "scriptfile": "", "scriptargtype": 1, "escaping": 102,
+                "type": 0, "script": "", "scriptfile": "", "scriptargtype": 1, "escaping": Escaping.shellDefault.rawValue,
                 "alfredfiltersresults": false, "queuemode": 1, "queuedelaymode": 0,
                 "queuedelayimmediatelyinitially": true, "queuedelaycustom": 3, "argumenttrimmode": 0,
                 "argumenttreatemptyqueryasnil": true, "runningsubtext": "",
             ]
         case "alfred.workflow.action.script":
-            return ["type": 0, "script": "", "scriptfile": "", "scriptargtype": 1, "escaping": 102, "concurrently": false]
+            return ["type": 0, "script": "", "scriptfile": "", "scriptargtype": 1, "escaping": Escaping.shellDefault.rawValue, "concurrently": false]
         case "alfred.workflow.action.openurl":
             return ["url": "", "browser": "", "skipqueryencode": false, "skipvarencode": false, "spaces": ""]
         case "alfred.workflow.action.terminalcommand":

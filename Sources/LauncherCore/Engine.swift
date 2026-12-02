@@ -5,6 +5,7 @@ public struct InputContext: Equatable, Sendable {
     public var workflowID: String
     public var uid: String
     public var title: String
+    public var icon: ResultItem.Icon
     public var variables: [String: String]
     public var initialQuery: String
 }
@@ -36,6 +37,11 @@ public final class Engine {
     public var path = ScriptRunner.fallbackPATH
     /// Folder for `alfred_workflow_data` and `alfred_workflow_cache`.
     public let supportDirectory: URL
+    public var appFolders = AppIndex.defaultFolders { didSet { appsScannedAt = nil } }
+    private var apps = AppIndex()
+    private var appsScannedAt: Date?
+    private let appRescanInterval: TimeInterval = 30
+    private var usage: UsageStore
     /// Called with stderr and failures from workflow scripts.
     public var log: (String) -> Void = { NSLog("%@", $0) }
 
@@ -45,6 +51,7 @@ public final class Engine {
         self.supportDirectory = supportDirectory ?? FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Launcher")
+        usage = UsageStore(fileURL: self.supportDirectory.appendingPathComponent("usage.json"))
     }
 
     /// Replaces the config without re-reading workflow folders.
@@ -64,17 +71,19 @@ public final class Engine {
 
     public func workflow(id: String) -> Workflow? { workflowsByID[id] }
 
-    // MARK: - Results
-
     public func results(for query: String, context: InputContext? = nil) async -> [ResultItem] {
         if let context {
             guard let wf = workflowsByID[context.workflowID], let object = wf.objects[context.uid] else { return [] }
             return await inputResults(wf, object, argument: query, variables: wf.variables.merging(context.variables) { $1 })
         }
-        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
-        let calculation = calculatorItem(for: query)
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        if let keywordItems = await keywordResults(for: query) { return keywordItems }
+        if let calculation = calculatorItem(for: query) { return [calculation] }
+        let completions = completionResults(for: query)
+        return completions.isEmpty ? fallbackResults(for: query) : usage.ranked(completions, for: query)
+    }
 
-        // 1. The query starts with a full keyword: show that input's results.
+    private func keywordResults(for query: String) async -> [ResultItem]? {
         var active: [ResultItem] = []
         var matchedKeyword = false
         for wf in workflows {
@@ -92,10 +101,10 @@ public final class Engine {
             matchedKeyword = true
             active.append(webSearchItem(search, query: arg))
         }
-        if matchedKeyword { return active }
-        if let calculation { return [calculation] }
+        return matchedKeyword ? active : nil
+    }
 
-        // 2. The query is the start of a keyword: offer to complete it.
+    private func completionResults(for query: String) -> [ResultItem] {
         var partial: [(keyword: String, item: ResultItem)] = []
         let lower = query.lowercased()
         if !query.contains(" ") {
@@ -116,13 +125,36 @@ public final class Engine {
                 icon: .symbol("globe"), action: .openURL(url)
             ), at: 0)
         }
-        if !items.isEmpty { return items }
-
-        // 3. Nothing matched: fallback web searches with the whole query.
-        return config.webSearches.filter(\.fallback).map { webSearchItem($0, query: query) }
+        return appResults(for: query) + systemResults(for: query) + items
     }
 
-    /// The argument after `keyword` if `query` invokes it, else nil. Keywords are case-insensitive.
+    private func systemResults(for query: String) -> [ResultItem] {
+        guard !query.contains(" ") else { return [] }
+        return SystemCommand.matching(query).map { command in
+            ResultItem(
+                id: "system:\(command.rawValue)", title: command.title, subtitle: "System · \(command.keyword)",
+                icon: .symbol(command.symbol), action: .system(command), autocomplete: command.keyword
+            )
+        }
+    }
+
+    private func fallbackResults(for query: String) -> [ResultItem] {
+        config.webSearches.filter(\.fallback).map { webSearchItem($0, query: query) }
+    }
+
+    private func appResults(for query: String) -> [ResultItem] {
+        if appsScannedAt.map({ Date().timeIntervalSince($0) > appRescanInterval }) ?? true {
+            apps = AppIndex.scan(appFolders)
+            appsScannedAt = Date()
+        }
+        return apps.search(query).map { app in
+            ResultItem(
+                id: "app:\(app.path)", title: app.name, subtitle: app.path, icon: .fileIcon(app.path),
+                action: .openURL(URL(fileURLWithPath: app.path))
+            )
+        }
+    }
+
     nonisolated static func argument(of query: String, keyword: String, withSpace: Bool) -> String? {
         let q = query.lowercased(), k = keyword.lowercased()
         if withSpace {
@@ -139,9 +171,8 @@ public final class Engine {
         if q.range(of: #"^[a-zA-Z][a-zA-Z0-9+.-]*://\S+$"#, options: .regularExpression) != nil {
             return URL(string: q)
         }
-        // Local hosts and IP addresses usually serve plain http.
-        let local = #"^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?(/\S*)?$"#
-        if q.range(of: local, options: .regularExpression) != nil { return URL(string: "http://\(q)") }
+        let plainHTTPHost = #"^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?(/\S*)?$"#
+        if q.range(of: plainHTTPHost, options: .regularExpression) != nil { return URL(string: "http://\(q)") }
         let domain = #"^([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(:\d+)?([/?#]\S*)?$"#
         guard q.range(of: domain, options: .regularExpression) != nil else { return nil }
         return URL(string: "https://\(q)")
@@ -256,11 +287,14 @@ public final class Engine {
         search.title.replacingOccurrences(of: "{query}", with: "…")
     }
 
-    // MARK: - Running workflows
-
     /// Performs a result. Returns what the UI should do now, plus the task running any workflow.
+    /// Pass the top-level `query` the result came from to rank it higher for that query next time.
     @discardableResult
-    public func perform(_ item: ResultItem) -> (Outcome, Task<Void, Never>?) {
+    public func perform(_ item: ResultItem, query: String? = nil) -> (Outcome, Task<Void, Never>?) {
+        switch item.action {
+        case .autocomplete, .none: break
+        default: if let query { usage.record(query: query, resultID: item.id) }
+        }
         switch item.action {
         case .autocomplete(let text):
             return (.setQuery(text), nil)
@@ -269,6 +303,9 @@ public final class Engine {
             return (.hide, nil)
         case .copy(let text):
             system.copy(text)
+            return (.hide, nil)
+        case .system(let command):
+            system.run(command)
             return (.hide, nil)
         case let .runFlow(workflowID, uid, arg, variables):
             guard let wf = workflowsByID[workflowID] else { return (.none, nil) }
@@ -279,8 +316,7 @@ public final class Engine {
         }
     }
 
-    /// Runs every object connected to `uid`, concurrently.
-    func follow(_ wf: Workflow, from uid: String, output: String? = nil, arg: String, variables: [String: String]) async {
+    func follow(_ wf: Workflow, from uid: String, output: ConnectionOutput = .main, arg: String, variables: [String: String]) async {
         let next = (wf.connections[uid] ?? []).filter { $0.sourceOutput == output }
         await withTaskGroup(of: Void.self) { group in
             for connection in next {
@@ -297,7 +333,7 @@ public final class Engine {
         case .conditional:
             let conditions = object.config["conditions"] as? [[String: Any]] ?? []
             let matched = conditions.first { Self.conditionMatches($0, render: render) }
-            await follow(wf, from: uid, output: matched?["uid"] as? String, arg: arg, variables: variables)
+            await follow(wf, from: uid, output: ConnectionOutput(plistValue: matched?["uid"] as? String), arg: arg, variables: variables)
 
         case .argument:
             let newArg = object.bool("passthroughargument") ? arg : render(object.string("argument"))
@@ -330,7 +366,7 @@ public final class Engine {
             await follow(wf, from: uid, arg: arg, variables: variables)
 
         case .terminal:
-            let escaped = Escaping.escape(arg, mask: object.int("escaping"))
+            let escaped = Escaping(rawValue: object.int("escaping")).escape(arg)
             let command = Template.render(object.string("script"), query: escaped, variables: variables)
             system.runInTerminal(command, app: config.terminal)
             await follow(wf, from: uid, arg: arg, variables: variables)
@@ -343,7 +379,7 @@ public final class Engine {
 
         case .listFilter, .scriptFilter:
             host?.presentInput(InputContext(
-                workflowID: wf.id, uid: uid, title: wf.name, variables: variables, initialQuery: arg
+                workflowID: wf.id, uid: uid, title: wf.name, icon: wf.icon(for: uid), variables: variables, initialQuery: arg
             ))
 
         case .keyword, .other:
@@ -351,32 +387,27 @@ public final class Engine {
         }
     }
 
-    /// Alfred's conditional utility. Match modes: 0 equal, 1 not equal, 2 greater, 3 less,
-    /// 4 regex, 5 contains, 6 begins with, 7 ends with.
     nonisolated static func conditionMatches(_ condition: [String: Any], render: (String) -> String) -> Bool {
         let inputTemplate = condition["inputstring"] as? String ?? ""
         var input = render(inputTemplate.isEmpty ? "{query}" : inputTemplate)
         var match = render(condition["matchstring"] as? String ?? "")
         let caseSensitive = condition["matchcasesensitive"] as? Bool ?? false
-        let mode = (condition["matchmode"] as? NSNumber)?.intValue ?? 0
-        if mode == 4 {
+        let mode = ConditionMatchMode(condition: condition)
+        if !caseSensitive && mode != .regex { input = input.lowercased(); match = match.lowercased() }
+        switch mode {
+        case .regex:
             let options: String.CompareOptions = caseSensitive ? .regularExpression : [.regularExpression, .caseInsensitive]
             return input.range(of: match, options: options) != nil
-        }
-        if !caseSensitive { input = input.lowercased(); match = match.lowercased() }
-        switch mode {
-        case 1: return input != match
-        case 2: return (Double(input) ?? 0) > (Double(match) ?? 0)
-        case 3: return (Double(input) ?? 0) < (Double(match) ?? 0)
-        case 5: return input.contains(match)
-        case 6: return input.hasPrefix(match)
-        case 7: return input.hasSuffix(match)
-        default: return input == match
+        case .equal: return input == match
+        case .notEqual: return input != match
+        case .greaterThan: return (Double(input) ?? 0) > (Double(match) ?? 0)
+        case .lessThan: return (Double(input) ?? 0) < (Double(match) ?? 0)
+        case .contains: return input.contains(match)
+        case .hasPrefix: return input.hasPrefix(match)
+        case .hasSuffix: return input.hasSuffix(match)
         }
     }
 
-    /// Detects `tell application id "com.runningwithcrayons.Alfred" to search "…"` so workflows
-    /// that reopen Alfred with a query reopen this launcher instead.
     nonisolated static func alfredSearchQuery(in script: String) -> String? {
         let pattern = #"tell application (?:id )?"(?:com\.runningwithcrayons\.Alfred|Alfred(?: \d)?)" to search "((?:[^"\\]|\\.)*)""#
         guard let regex = try? NSRegularExpression(pattern: pattern),
@@ -386,7 +417,6 @@ public final class Engine {
         return script[range].replacingOccurrences(of: "\\\"", with: "\"").replacingOccurrences(of: "\\\\", with: "\\")
     }
 
-    /// Environment for workflow scripts, including the variables Alfred sets.
     func environment(for wf: Workflow, variables: [String: String]) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = path

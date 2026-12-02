@@ -1,9 +1,9 @@
 import AppKit
+import Carbon.HIToolbox
 import LauncherCore
 import ServiceManagement
 import SwiftUI
 
-/// Edits a copy of the config and saves it on every change.
 @MainActor
 final class SettingsModel: ObservableObject {
     @Published var config: Config {
@@ -25,7 +25,6 @@ final class SettingsModel: ObservableObject {
     var onChange: (Config) -> Void = { _ in }
     private var saveTask: Task<Void, Never>?
 
-    /// Saves after typing pauses, so half-typed values aren't applied on every keystroke.
     private func scheduleSave() {
         saveTask?.cancel()
         saveTask = Task { [weak self] in
@@ -42,8 +41,7 @@ final class SettingsModel: ObservableObject {
         onChange(config)
     }
 
-    /// Replaces the config without saving it, e.g. after it was reloaded from disk.
-    func load(_ newConfig: Config) {
+    func replaceWithoutSaving(_ newConfig: Config) {
         saveTask?.cancel()
         let foldersChanged = newConfig.workflowDirectories != config.workflowDirectories
         suppressSave = true
@@ -73,23 +71,26 @@ struct SettingsView: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        TabView(selection: $model.tab) {
-            GeneralSettings(model: model)
-                .tabItem { Label("General", systemImage: "gearshape") }
-                .tag("general")
-            WebSearchSettings(model: model)
-                .tabItem { Label("Web Search", systemImage: "magnifyingglass") }
-                .tag("websearch")
-            WorkflowEditorView(model: model.editor, settings: model)
-                .tabItem { Label("Workflows", systemImage: "gearshape.2") }
-                .tag("workflows")
+        VStack(spacing: 12) {
+            SettingsTabBar(selection: $model.tab, tabs: [
+                ("general", "General", "gearshape"),
+                ("websearch", "Web Search", "magnifyingglass"),
+                ("workflows", "Workflows", "gearshape.2"),
+            ])
+            Group {
+                switch model.tab {
+                case "websearch": WebSearchSettings(model: model)
+                case "workflows": WorkflowEditorView(model: model.editor, settings: model)
+                default: GeneralSettings(model: model)
+                }
+            }
+            .controlSize(.large)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(12)
         .frame(minWidth: 900, minHeight: 560)
     }
 }
-
-// MARK: - General
 
 struct GeneralSettings: View {
     @ObservedObject var model: SettingsModel
@@ -109,7 +110,6 @@ struct GeneralSettings: View {
                 Text("iTerm").tag("iTerm")
                 Text("Terminal").tag("Terminal")
             }
-            Stepper("Maximum results: \(model.config.maxResults)", value: $model.config.maxResults, in: 5...50)
             Toggle("Launch at login", isOn: Binding(
                 get: { model.launchAtLogin },
                 set: { model.setLaunchAtLogin($0) }
@@ -128,10 +128,10 @@ struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+        .font(.system(size: 15))
     }
 }
 
-/// A button that records the next key press with modifiers.
 struct HotKeyRecorder: View {
     @ObservedObject var model: SettingsModel
     @State private var monitor: Any?
@@ -140,7 +140,7 @@ struct HotKeyRecorder: View {
         Button(model.recordingHotKey ? "Recording…" : HotKey.describe(model.config.hotKey)) {
             model.recordingHotKey ? stop() : start()
         }
-        .frame(minWidth: 120)
+        .frame(minWidth: 120, alignment: .trailing)
         .onDisappear(perform: stop)
         .onChange(of: model.recordingHotKey) { _, recording in
             if !recording, let monitor {
@@ -153,20 +153,23 @@ struct HotKeyRecorder: View {
     private func start() {
         model.recordingHotKey = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == 53 { stop(); return nil }  // Esc
+            if Int(event.keyCode) == kVK_Escape { stop(); return nil }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             var modifiers: [String] = []
             if flags.contains(.control) { modifiers.append("control") }
             if flags.contains(.option) { modifiers.append("option") }
             if flags.contains(.shift) { modifiers.append("shift") }
             if flags.contains(.command) { modifiers.append("cmd") }
-            // A global hotkey needs at least one modifier other than Shift.
-            guard modifiers.contains(where: { $0 != "shift" }) else { NSSound.beep(); return nil }
+            guard Self.isAcceptableHotKey(modifiers: flags) else { NSSound.beep(); return nil }
             let key = KeyCodes.name(for: Int(event.keyCode)) ?? String(event.keyCode)
             model.config.hotKey = HotKeyConfig(key: key, modifiers: modifiers)
             stop()
             return nil
         }
+    }
+
+    private static func isAcceptableHotKey(modifiers: NSEvent.ModifierFlags) -> Bool {
+        !modifiers.isDisjoint(with: [.command, .option, .control])
     }
 
     private func stop() {
@@ -176,18 +179,12 @@ struct HotKeyRecorder: View {
     }
 }
 
-// MARK: - Web Search
-
 struct WebSearchSettings: View {
     @ObservedObject var model: SettingsModel
     @State private var selection: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Type the keyword, a space, then your search. Use {query} in the URL where the search text goes. Fallbacks appear, in this order, when nothing else matches.")
-                .font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
             Table(of: IndexRow.self, selection: $selection) {
                 TableColumn("On") { row in
                     Toggle("", isOn: field(row.id, \.enabled, false)).labelsHidden()
@@ -198,7 +195,7 @@ struct WebSearchSettings: View {
                         if model.config.webSearches.indices.contains(row.id) { model.config.webSearches[row.id].icon = path }
                     }
                 }
-                .width(34)
+                .width(38)
                 TableColumn("Keyword") { row in
                     TextField("keyword", text: field(row.id, \.keyword, ""))
                 }
@@ -217,22 +214,27 @@ struct WebSearchSettings: View {
             } rows: {
                 ForEach(model.config.webSearches.indices, id: \.self) { TableRow(IndexRow(id: $0)) }
             }
+            .font(.system(size: 15))
+            .controlSize(.large)
 
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
                 Button { add() } label: { Image(systemName: "plus") }
+                    .help("Add a web search")
                 Button { remove() } label: { Image(systemName: "minus") }
                     .disabled(selection == nil)
-                Divider().frame(height: 16)
+                    .help("Remove the selected web search")
+                Divider().frame(height: 18).padding(.horizontal, 4)
                 Button { move(-1) } label: { Image(systemName: "arrow.up") }
                     .disabled((selection ?? 0) <= 0)
+                    .help("Move up")
                 Button { move(1) } label: { Image(systemName: "arrow.down") }
                     .disabled(selection.map { $0 >= model.config.webSearches.count - 1 } ?? true)
+                    .help("Move down")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(ToolbarIconButtonStyle())
         }
     }
 
-    /// A binding to one field of row `i` that tolerates the row being removed mid-edit.
     private func field<T>(_ i: Int, _ key: WritableKeyPath<WebSearch, T>, _ fallback: T) -> Binding<T> {
         Binding(
             get: { model.config.webSearches.indices.contains(i) ? model.config.webSearches[i][keyPath: key] : fallback },
@@ -262,7 +264,6 @@ struct WebSearchSettings: View {
     }
 }
 
-/// The icon cell of a web search row. Click to choose an image; right-click to reset.
 struct SearchIconButton: View {
     let search: WebSearch?
     let onChange: (String?) -> Void
@@ -270,7 +271,7 @@ struct SearchIconButton: View {
     var body: some View {
         Button(action: choose) {
             Image(nsImage: IconCache.image(for: search?.resultIcon ?? .symbol("magnifyingglass")))
-                .resizable().aspectRatio(contentMode: .fit).frame(width: 18, height: 18)
+                .resizable().aspectRatio(contentMode: .fit).frame(width: 22, height: 22)
         }
         .buttonStyle(.borderless)
         .help("Choose an icon image")
@@ -293,12 +294,9 @@ extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 
-/// Table rows need Identifiable values; this wraps an array index.
 struct IndexRow: Identifiable, Hashable {
     let id: Int
 }
-
-// MARK: - Window
 
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
@@ -318,13 +316,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             )
             window.title = "Launcher Settings"
             window.isReleasedWhenClosed = false
+            window.isRestorable = false
             window.contentView = NSHostingView(rootView: SettingsView(model: model))
             window.center()
             window.setFrameAutosaveName("LauncherSettings")
             window.delegate = self
             self.window = window
         }
-        NSApp.setActivationPolicy(.regular)  // so the window gets a Dock icon and can take focus
+        NSApp.setActivationPolicy(.regular)
         // macOS may refuse activation when the request didn't come from a key press, so also
         // bring the window forward directly.
         window?.orderFrontRegardless()
@@ -332,9 +331,76 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         NSApp.activate()
     }
 
+    func close() { window?.performClose(nil) }
+
     func windowWillClose(_ notification: Notification) {
         model.recordingHotKey = false
         model.flushSave()
         NSApp.setActivationPolicy(.accessory)
+    }
+}
+
+struct ToolbarIconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        StyledButton(configuration: configuration)
+    }
+
+    private struct StyledButton: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(isEnabled ? Color.primary.opacity(0.8) : Color.secondary.opacity(0.4))
+                .frame(width: 32, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(fillOpacity))
+                )
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.12), value: hovering)
+        }
+
+        private var fillOpacity: Double {
+            guard isEnabled else { return 0 }
+            if configuration.isPressed { return 0.16 }
+            return hovering ? 0.08 : 0
+        }
+    }
+}
+
+struct SettingsTabBar: View {
+    @Binding var selection: String
+    let tabs: [(id: String, title: String, icon: String)]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(tabs, id: \.id) { tab in
+                let selected = tab.id == selection
+                Button { selection = tab.id } label: {
+                    Label(tab.title, systemImage: tab.icon)
+                        .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 18)
+                        .frame(height: 34)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(selected ? Color(nsColor: .controlBackgroundColor) : .clear)
+                                .shadow(color: .black.opacity(selected ? 0.12 : 0), radius: 1.5, y: 0.5)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        )
+        .animation(.easeOut(duration: 0.15), value: selection)
     }
 }

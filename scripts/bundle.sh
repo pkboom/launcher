@@ -1,5 +1,4 @@
 #!/bin/bash
-# Builds build/Launcher.app from the Swift package.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

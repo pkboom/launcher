@@ -9,9 +9,9 @@ public struct ScriptSpec: Equatable, Sendable {
     public var scriptFile: String
     /// 0 = substitute `{query}` into the script, 1 = pass the argument as `$1` / argv.
     public var argumentMode: Int
-    public var escaping: Int
+    public var escaping: Escaping
 
-    public init(type: Int, script: String, scriptFile: String = "", argumentMode: Int = 1, escaping: Int = 0) {
+    public init(type: Int, script: String, scriptFile: String = "", argumentMode: Int = 1, escaping: Escaping = []) {
         self.type = type
         self.script = script
         self.scriptFile = scriptFile
@@ -25,7 +25,7 @@ public struct ScriptSpec: Equatable, Sendable {
             script: object.string("script"),
             scriptFile: object.string("scriptfile"),
             argumentMode: object.int("scriptargtype", default: 1),
-            escaping: object.int("escaping")
+            escaping: Escaping(rawValue: object.int("escaping"))
         )
     }
 }
@@ -36,7 +36,6 @@ public struct ScriptResult: Sendable {
     public var status: Int32
 }
 
-/// Output collected from one pipe. Thread-safe.
 private final class Output: @unchecked Sendable {
     private let lock = NSLock()
     private var buffer = Data()
@@ -46,8 +45,7 @@ private final class Output: @unchecked Sendable {
 
     func append(_ chunk: Data) { lock.withLock { buffer.append(chunk) } }
 
-    /// Marks the pipe done. Returns true only the first time.
-    func finish() -> Bool {
+    func claimFinish() -> Bool {
         lock.withLock {
             defer { finished = true }
             return !finished
@@ -80,13 +78,12 @@ public enum ScriptRunner {
         return (parts + extra).joined(separator: ":")
     }
 
-    /// Builds the executable and arguments for a spec. Returns a temp file to delete afterwards, if any.
     static func command(for spec: ScriptSpec, argument: String, directory: URL) throws
         -> (executable: String, arguments: [String], tempFile: URL?)
     {
         let substitute = spec.argumentMode == 0
         let body = substitute
-            ? spec.script.replacingOccurrences(of: "{query}", with: Escaping.escape(argument, mask: spec.escaping))
+            ? spec.script.replacingOccurrences(of: "{query}", with: spec.escaping.escape(argument))
             : spec.script
         let args = substitute ? [] : [argument]
 
@@ -150,7 +147,7 @@ public enum ScriptRunner {
                         let chunk = handle.availableData
                         if chunk.isEmpty {
                             handle.readabilityHandler = nil
-                            if sink.finish() { group.leave() }
+                            if sink.claimFinish() { group.leave() }
                         } else {
                             sink.append(chunk)
                         }
@@ -161,7 +158,7 @@ public enum ScriptRunner {
                         if group.wait(timeout: .now() + 0.3) == .timedOut {
                             for (pipe, sink) in [(out, stdout), (err, stderr)] {
                                 pipe.fileHandleForReading.readabilityHandler = nil
-                                if sink.finish() { group.leave() }
+                                if sink.claimFinish() { group.leave() }
                             }
                         }
                         continuation.resume(returning: ScriptResult(

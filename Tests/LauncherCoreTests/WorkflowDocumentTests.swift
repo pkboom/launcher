@@ -21,26 +21,43 @@ final class WorkflowDocumentTests: XCTestCase {
         let url = doc.addObject(type: "alfred.workflow.action.openurl", at: CGPoint(x: 250, y: 40))
         doc.updateConfig(url, ["url": "https://example.com/?q={query}"])
         doc.connect(from: kw, to: url)
-        doc.connect(from: kw, to: url)  // duplicate is ignored
+        doc.connect(from: kw, to: url)
         try doc.save()
 
         let reloaded = try WorkflowDocument.load(from: doc.directory)
         XCTAssertEqual(reloaded.name, "My Search")
         XCTAssertEqual(reloaded.bundleID, "launcher.my-search")
         XCTAssertEqual(reloaded.position(of: kw), CGPoint(x: 30, y: 40))
-        XCTAssertEqual(reloaded.connections[kw], [Connection(destination: url, sourceOutput: nil)])
+        XCTAssertEqual(reloaded.connections[kw], [Connection(destination: url, sourceOutput: .main)])
         XCTAssertEqual(reloaded.object(kw)?.withSpace, true, "defaults are kept when updating")
 
         let recorder = Recorder()
         var config = Config()
         config.workflowDirectories = [folder.path]
         let engine = Engine(config: config, system: recorder, supportDirectory: folder.appendingPathComponent("support"))
+        engine.appFolders = []
         engine.reloadWorkflows()
         let results = await engine.results(for: "hi there")
         let item = try XCTUnwrap(results.first)
         XCTAssertEqual(item.title, "Say there")
         await engine.perform(item).1?.value
         XCTAssertEqual(recorder.opened.map(\.absoluteString), ["https://example.com/?q=there"])
+    }
+
+    func testSaveKeepsSymlinkedInfoPlist() throws {
+        var doc = try WorkflowDocument.create(in: folder, name: "Linked")
+        let plist = doc.directory.appendingPathComponent("info.plist")
+        let target = folder.appendingPathComponent("elsewhere.plist")
+        try FileManager.default.moveItem(at: plist, to: target)
+        try FileManager.default.createSymbolicLink(at: plist, withDestinationURL: target)
+
+        doc.name = "Renamed"
+        try doc.save()
+
+        XCTAssertNotNil(try? FileManager.default.destinationOfSymbolicLink(atPath: plist.path))
+        XCTAssertEqual(try WorkflowDocument.load(from: doc.directory).name, "Renamed")
+        let targetPlist = try PropertyListSerialization.propertyList(from: Data(contentsOf: target), format: nil) as? [String: Any]
+        XCTAssertEqual(targetPlist?["name"] as? String, "Renamed")
     }
 
     func testRemoveObjectDropsItsConnectionsAndLayout() throws {
@@ -62,12 +79,12 @@ final class WorkflowDocumentTests: XCTestCase {
         let a = doc.addObject(type: "alfred.workflow.action.openurl", at: .zero)
         let b = doc.addObject(type: "alfred.workflow.action.openurl", at: .zero)
         doc.updateConfig(cond, ["conditions": [["uid": "C1", "matchstring": "a"], ["uid": "C2", "matchstring": "b"]]])
-        doc.connect(from: cond, to: a, output: "C1")
-        doc.connect(from: cond, to: b, output: "C2")
-        doc.connect(from: cond, to: b)  // else
+        doc.connect(from: cond, to: a, output: .condition(uid: "C1"))
+        doc.connect(from: cond, to: b, output: .condition(uid: "C2"))
+        doc.connect(from: cond, to: b)
         doc.updateConfig(cond, ["conditions": [["uid": "C2", "matchstring": "b"]]])
         XCTAssertEqual(doc.connections[cond], [
-            Connection(destination: b, sourceOutput: "C2"), Connection(destination: b, sourceOutput: nil),
+            Connection(destination: b, sourceOutput: .condition(uid: "C2")), Connection(destination: b, sourceOutput: .main),
         ])
     }
 

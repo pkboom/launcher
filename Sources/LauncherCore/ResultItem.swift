@@ -19,6 +19,7 @@ public struct ResultItem: Identifiable, Equatable, Sendable {
         case copy(String)
         /// Continue a workflow from the object `fromUID`, passing `arg` along.
         case runFlow(workflowID: String, fromUID: String, arg: String, variables: [String: String])
+        case system(SystemCommand)
         case none
     }
 
