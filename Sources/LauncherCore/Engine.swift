@@ -1,0 +1,408 @@
+import Foundation
+
+/// A workflow input (List Filter or Script Filter) that a running flow opened in the launcher.
+public struct InputContext: Equatable, Sendable {
+    public var workflowID: String
+    public var uid: String
+    public var title: String
+    public var variables: [String: String]
+    public var initialQuery: String
+}
+
+/// What the UI needs to do on the engine's behalf.
+@MainActor
+public protocol EngineHost: AnyObject {
+    /// Show the launcher filtered to a workflow input.
+    func presentInput(_ context: InputContext)
+    /// Show the launcher with this query (Alfred's "search" AppleScript command).
+    func search(_ query: String)
+}
+
+/// Turns queries into results and runs Alfred-format workflows.
+@MainActor
+public final class Engine {
+    public enum Outcome: Equatable {
+        case setQuery(String)
+        case hide
+        case none
+    }
+
+    public private(set) var config: Config
+    public private(set) var workflows: [Workflow] = []
+    private var workflowsByID: [String: Workflow] = [:]
+    public weak var host: EngineHost?
+    public let system: SystemActions
+    /// PATH given to scripts.
+    public var path = ScriptRunner.fallbackPATH
+    /// Folder for `alfred_workflow_data` and `alfred_workflow_cache`.
+    public let supportDirectory: URL
+    /// Called with stderr and failures from workflow scripts.
+    public var log: (String) -> Void = { NSLog("%@", $0) }
+
+    public init(config: Config, system: SystemActions, supportDirectory: URL? = nil) {
+        self.config = config
+        self.system = system
+        self.supportDirectory = supportDirectory ?? FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Launcher")
+    }
+
+    /// Replaces the config without re-reading workflow folders.
+    public func setConfig(_ config: Config) {
+        self.config = config
+    }
+
+    public func update(config: Config) {
+        self.config = config
+        reloadWorkflows()
+    }
+
+    public func reloadWorkflows() {
+        workflows = Workflow.loadAll(from: config.workflowURLs)
+        workflowsByID = Dictionary(workflows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    public func workflow(id: String) -> Workflow? { workflowsByID[id] }
+
+    // MARK: - Results
+
+    public func results(for query: String, context: InputContext? = nil) async -> [ResultItem] {
+        if let context {
+            guard let wf = workflowsByID[context.workflowID], let object = wf.objects[context.uid] else { return [] }
+            return await inputResults(wf, object, argument: query, variables: wf.variables.merging(context.variables) { $1 })
+        }
+        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
+        let calculation = calculatorItem(for: query)
+
+        // 1. The query starts with a full keyword: show that input's results.
+        var active: [ResultItem] = []
+        var matchedKeyword = false
+        for wf in workflows {
+            for object in wf.keywordInputs {
+                guard let arg = Self.argument(of: query, keyword: object.keyword, withSpace: object.withSpace)
+                else { continue }
+                if object.kind == .keyword && object.argumentType == 2 && !arg.isEmpty { continue }
+                matchedKeyword = true
+                active += await inputResults(wf, object, argument: arg, variables: wf.variables)
+                if Task.isCancelled { return [] }
+            }
+        }
+        for search in config.webSearches where search.enabled && search.takesQuery {
+            guard let arg = Self.argument(of: query, keyword: search.keyword, withSpace: true) else { continue }
+            matchedKeyword = true
+            active.append(webSearchItem(search, query: arg))
+        }
+        if matchedKeyword { return active }
+        if let calculation { return [calculation] }
+
+        // 2. The query is the start of a keyword: offer to complete it.
+        var partial: [(keyword: String, item: ResultItem)] = []
+        let lower = query.lowercased()
+        if !query.contains(" ") {
+            for wf in workflows {
+                for object in wf.keywordInputs where object.keyword.lowercased().hasPrefix(lower) {
+                    partial.append((object.keyword, keywordSuggestion(wf, object)))
+                }
+            }
+            for search in config.webSearches where search.enabled && search.keyword.lowercased().hasPrefix(lower) {
+                partial.append((search.keyword, webSearchSuggestion(search)))
+            }
+        }
+        partial.sort { ($0.keyword.count, $0.keyword) < ($1.keyword.count, $1.keyword) }
+        var items = partial.map(\.item)
+        if let url = Self.urlFromQuery(query) {
+            items.insert(ResultItem(
+                id: "url", title: "Open \(url.absoluteString)", subtitle: "Open in your default browser",
+                icon: .symbol("globe"), action: .openURL(url)
+            ), at: 0)
+        }
+        if !items.isEmpty { return items }
+
+        // 3. Nothing matched: fallback web searches with the whole query.
+        return config.webSearches.filter(\.fallback).map { webSearchItem($0, query: query) }
+    }
+
+    /// The argument after `keyword` if `query` invokes it, else nil. Keywords are case-insensitive.
+    nonisolated static func argument(of query: String, keyword: String, withSpace: Bool) -> String? {
+        let q = query.lowercased(), k = keyword.lowercased()
+        if withSpace {
+            guard q.hasPrefix(k + " ") else { return nil }
+            return String(query.dropFirst(keyword.count + 1))
+        }
+        guard q.hasPrefix(k) else { return nil }
+        return String(query.dropFirst(keyword.count).drop(while: { $0 == " " }))
+    }
+
+    nonisolated static func urlFromQuery(_ query: String) -> URL? {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty, !q.contains(" ") else { return nil }
+        if q.range(of: #"^[a-zA-Z][a-zA-Z0-9+.-]*://\S+$"#, options: .regularExpression) != nil {
+            return URL(string: q)
+        }
+        // Local hosts and IP addresses usually serve plain http.
+        let local = #"^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?(/\S*)?$"#
+        if q.range(of: local, options: .regularExpression) != nil { return URL(string: "http://\(q)") }
+        let domain = #"^([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(:\d+)?([/?#]\S*)?$"#
+        guard q.range(of: domain, options: .regularExpression) != nil else { return nil }
+        return URL(string: "https://\(q)")
+    }
+
+    private func calculatorItem(for query: String) -> ResultItem? {
+        guard let result = Calculator.evaluate(query) else { return nil }
+        return ResultItem(
+            id: "calc", title: result, subtitle: "\(query.trimmingCharacters(in: .whitespaces)) · Press Return to copy",
+            icon: .symbol("equal.square"), action: .copy(result), autocomplete: "=\(result)"
+        )
+    }
+
+    private func keywordSuggestion(_ wf: Workflow, _ object: WorkflowObject) -> ResultItem {
+        let title = [object.string("title"), object.string("text"), wf.name].first { !$0.isEmpty } ?? wf.name
+        let subtitle = object.string("subtext").isEmpty ? "\(wf.name) · \(object.keyword)" : object.string("subtext")
+        let completion = object.keyword + (object.withSpace ? " " : "")
+        let action: ResultItem.Action = object.kind == .keyword && object.argumentType == 2
+            ? .runFlow(workflowID: wf.id, fromUID: object.uid, arg: "", variables: [:])
+            : .autocomplete(completion)
+        return ResultItem(
+            id: "\(wf.id)/\(object.uid)/kw", title: title, subtitle: subtitle,
+            icon: wf.icon(for: object.uid), action: action, autocomplete: completion
+        )
+    }
+
+    private func inputResults(
+        _ wf: Workflow, _ object: WorkflowObject, argument: String, variables: [String: String]
+    ) async -> [ResultItem] {
+        let icon = wf.icon(for: object.uid)
+        switch object.kind {
+        case .keyword:
+            let title = Template.render(object.string("text").isEmpty ? wf.name : object.string("text"), query: argument)
+            let ready = object.argumentType != 0 || !argument.isEmpty
+            return [ResultItem(
+                id: "\(wf.id)/\(object.uid)", title: title, subtitle: object.string("subtext"), icon: icon,
+                action: ready ? .runFlow(workflowID: wf.id, fromUID: object.uid, arg: argument, variables: variables) : .none
+            )]
+
+        case .listFilter:
+            let items = Matcher.filter(
+                ListFilterItem.items(of: object), query: argument, keepOrder: object.bool("fixedorder")
+            ) { $0.title }
+            return items.enumerated().map { index, item in
+                ResultItem(
+                    id: "\(wf.id)/\(object.uid)/\(index)", title: item.title, subtitle: item.subtitle, icon: icon,
+                    action: .runFlow(workflowID: wf.id, fromUID: object.uid, arg: item.arg, variables: variables),
+                    autocomplete: object.keyword.isEmpty ? item.title : "\(object.keyword) \(item.title)"
+                )
+            }
+
+        case .scriptFilter:
+            let spec = ScriptSpec(object: object)
+            guard let result = try? await ScriptRunner.run(
+                spec, argument: argument, directory: wf.directory, environment: environment(for: wf, variables: variables)
+            ) else { return [] }
+            if !result.stderr.isEmpty { log("[\(wf.name)] \(result.stderr)") }
+            guard let output = ScriptFilterOutput.parse(result.stdout, relativeTo: wf.directory) else {
+                log("[\(wf.name)] script filter returned no JSON: \(result.stdout.prefix(200))")
+                return []
+            }
+            let shared = variables.merging(output.variables) { $1 }
+            return output.items.enumerated().map { index, item in
+                let action: ResultItem.Action
+                if item.valid {
+                    action = .runFlow(
+                        workflowID: wf.id, fromUID: object.uid, arg: item.arg ?? item.title,
+                        variables: shared.merging(item.variables) { $1 }
+                    )
+                } else if let completion = item.autocomplete {
+                    action = .autocomplete(object.keyword.isEmpty ? completion : "\(object.keyword) \(completion)")
+                } else {
+                    action = .none
+                }
+                return ResultItem(
+                    id: "\(wf.id)/\(object.uid)/\(index)", title: item.title, subtitle: item.subtitle,
+                    icon: item.icon ?? icon, action: action,
+                    autocomplete: item.autocomplete.map { object.keyword.isEmpty ? $0 : "\(object.keyword) \($0)" }
+                )
+            }
+
+        default:
+            return []
+        }
+    }
+
+    private func webSearchItem(_ search: WebSearch, query: String) -> ResultItem {
+        let title = search.title.contains("{query}")
+            ? search.title.replacingOccurrences(of: "{query}", with: query)
+            : "Search \(search.title) for '\(query)'"
+        let url = URL(string: search.url.replacingOccurrences(of: "{query}", with: Template.urlEncode(query)))
+        return ResultItem(
+            id: "web/\(search.keyword)", title: query.isEmpty ? displayTitle(search) : title,
+            subtitle: search.url, icon: search.resultIcon,
+            action: url.flatMap { query.isEmpty ? nil : ResultItem.Action.openURL($0) } ?? .none,
+            autocomplete: "\(search.keyword) \(query)"
+        )
+    }
+
+    private func webSearchSuggestion(_ search: WebSearch) -> ResultItem {
+        let action: ResultItem.Action = search.takesQuery
+            ? .autocomplete("\(search.keyword) ")
+            : URL(string: search.url).map(ResultItem.Action.openURL) ?? .none
+        return ResultItem(
+            id: "web/\(search.keyword)/kw", title: displayTitle(search), subtitle: "\(search.keyword) · \(search.url)",
+            icon: search.resultIcon, action: action,
+            autocomplete: search.takesQuery ? "\(search.keyword) " : nil
+        )
+    }
+
+    private func displayTitle(_ search: WebSearch) -> String {
+        search.title.replacingOccurrences(of: "{query}", with: "…")
+    }
+
+    // MARK: - Running workflows
+
+    /// Performs a result. Returns what the UI should do now, plus the task running any workflow.
+    @discardableResult
+    public func perform(_ item: ResultItem) -> (Outcome, Task<Void, Never>?) {
+        switch item.action {
+        case .autocomplete(let text):
+            return (.setQuery(text), nil)
+        case .openURL(let url):
+            system.open(url)
+            return (.hide, nil)
+        case .copy(let text):
+            system.copy(text)
+            return (.hide, nil)
+        case let .runFlow(workflowID, uid, arg, variables):
+            guard let wf = workflowsByID[workflowID] else { return (.none, nil) }
+            let task = Task { await self.follow(wf, from: uid, arg: arg, variables: wf.variables.merging(variables) { $1 }) }
+            return (.hide, task)
+        case .none:
+            return (.none, nil)
+        }
+    }
+
+    /// Runs every object connected to `uid`, concurrently.
+    func follow(_ wf: Workflow, from uid: String, output: String? = nil, arg: String, variables: [String: String]) async {
+        let next = (wf.connections[uid] ?? []).filter { $0.sourceOutput == output }
+        await withTaskGroup(of: Void.self) { group in
+            for connection in next {
+                group.addTask { await self.execute(wf, uid: connection.destination, arg: arg, variables: variables) }
+            }
+        }
+    }
+
+    private func execute(_ wf: Workflow, uid: String, arg: String, variables: [String: String]) async {
+        guard let object = wf.objects[uid] else { return }
+        func render(_ text: String) -> String { Template.render(text, query: arg, variables: variables) }
+
+        switch object.kind {
+        case .conditional:
+            let conditions = object.config["conditions"] as? [[String: Any]] ?? []
+            let matched = conditions.first { Self.conditionMatches($0, render: render) }
+            await follow(wf, from: uid, output: matched?["uid"] as? String, arg: arg, variables: variables)
+
+        case .argument:
+            let newArg = object.bool("passthroughargument") ? arg : render(object.string("argument"))
+            let extra = (object.config["variables"] as? [String: Any] ?? [:]).mapValues { render("\($0)") }
+            await follow(wf, from: uid, arg: newArg, variables: variables.merging(extra) { $1 })
+
+        case .script:
+            let spec = ScriptSpec(object: object)
+            if let query = Self.alfredSearchQuery(in: spec.script) {
+                host?.search(render(query))
+                return
+            }
+            do {
+                let result = try await ScriptRunner.run(
+                    spec, argument: arg, directory: wf.directory, environment: environment(for: wf, variables: variables)
+                )
+                if !result.stderr.isEmpty { log("[\(wf.name)] \(result.stderr)") }
+                let output = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                await follow(wf, from: uid, arg: output, variables: variables)
+            } catch {
+                log("[\(wf.name)] script failed: \(error)")
+            }
+
+        case .openURL:
+            let encode = !object.bool("skipqueryencode")
+            let text = Template.render(object.string("url"), query: arg, variables: variables) {
+                encode ? Template.urlEncode($0) : $0
+            }
+            if let url = URL(string: text) { system.open(url) } else { log("[\(wf.name)] bad URL: \(text)") }
+            await follow(wf, from: uid, arg: arg, variables: variables)
+
+        case .terminal:
+            let escaped = Escaping.escape(arg, mask: object.int("escaping"))
+            let command = Template.render(object.string("script"), query: escaped, variables: variables)
+            system.runInTerminal(command, app: config.terminal)
+            await follow(wf, from: uid, arg: arg, variables: variables)
+
+        case .notification:
+            if !(object.bool("onlyshowifquerypopulated") && arg.isEmpty) {
+                system.notify(title: render(object.string("title")), text: render(object.string("text")))
+            }
+            await follow(wf, from: uid, arg: arg, variables: variables)
+
+        case .listFilter, .scriptFilter:
+            host?.presentInput(InputContext(
+                workflowID: wf.id, uid: uid, title: wf.name, variables: variables, initialQuery: arg
+            ))
+
+        case .keyword, .other:
+            log("[\(wf.name)] unsupported object \(object.type)")
+        }
+    }
+
+    /// Alfred's conditional utility. Match modes: 0 equal, 1 not equal, 2 greater, 3 less,
+    /// 4 regex, 5 contains, 6 begins with, 7 ends with.
+    nonisolated static func conditionMatches(_ condition: [String: Any], render: (String) -> String) -> Bool {
+        let inputTemplate = condition["inputstring"] as? String ?? ""
+        var input = render(inputTemplate.isEmpty ? "{query}" : inputTemplate)
+        var match = render(condition["matchstring"] as? String ?? "")
+        let caseSensitive = condition["matchcasesensitive"] as? Bool ?? false
+        let mode = (condition["matchmode"] as? NSNumber)?.intValue ?? 0
+        if mode == 4 {
+            let options: String.CompareOptions = caseSensitive ? .regularExpression : [.regularExpression, .caseInsensitive]
+            return input.range(of: match, options: options) != nil
+        }
+        if !caseSensitive { input = input.lowercased(); match = match.lowercased() }
+        switch mode {
+        case 1: return input != match
+        case 2: return (Double(input) ?? 0) > (Double(match) ?? 0)
+        case 3: return (Double(input) ?? 0) < (Double(match) ?? 0)
+        case 5: return input.contains(match)
+        case 6: return input.hasPrefix(match)
+        case 7: return input.hasSuffix(match)
+        default: return input == match
+        }
+    }
+
+    /// Detects `tell application id "com.runningwithcrayons.Alfred" to search "…"` so workflows
+    /// that reopen Alfred with a query reopen this launcher instead.
+    nonisolated static func alfredSearchQuery(in script: String) -> String? {
+        let pattern = #"tell application (?:id )?"(?:com\.runningwithcrayons\.Alfred|Alfred(?: \d)?)" to search "((?:[^"\\]|\\.)*)""#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: script, range: NSRange(script.startIndex..., in: script)),
+              let range = Range(match.range(at: 1), in: script)
+        else { return nil }
+        return script[range].replacingOccurrences(of: "\\\"", with: "\"").replacingOccurrences(of: "\\\\", with: "\\")
+    }
+
+    /// Environment for workflow scripts, including the variables Alfred sets.
+    func environment(for wf: Workflow, variables: [String: String]) -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = path
+        let data = supportDirectory.appendingPathComponent("Workflow Data/\(wf.id)")
+        let cache = supportDirectory.appendingPathComponent("Workflow Cache/\(wf.id)")
+        for dir in [data, cache] { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        env["alfred_workflow_bundleid"] = wf.id
+        env["alfred_workflow_uid"] = wf.directory.lastPathComponent
+        env["alfred_workflow_name"] = wf.name
+        env["alfred_workflow_data"] = data.path
+        env["alfred_workflow_cache"] = cache.path
+        env["alfred_preferences"] = wf.directory.deletingLastPathComponent().deletingLastPathComponent().path
+        env["alfred_version"] = "5.5"
+        env["alfred_version_build"] = "2257"
+        env["alfred_debug"] = nil
+        for (key, value) in variables { env[key] = value }
+        return env
+    }
+}
