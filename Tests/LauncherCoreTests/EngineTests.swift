@@ -4,6 +4,7 @@ import XCTest
 @MainActor
 final class Recorder: SystemActions, EngineHost {
     var opened: [URL] = []
+    var submitted: [(url: URL, text: String)] = []
     var copied: [String] = []
     var notifications: [(title: String, text: String)] = []
     var terminalCommands: [(command: String, app: String)] = []
@@ -11,7 +12,10 @@ final class Recorder: SystemActions, EngineHost {
     var searches: [String] = []
     var systemCommands: [SystemCommand] = []
 
-    func open(_ url: URL) { opened.append(url) }
+    func open(_ url: URL, submit: String?) {
+        opened.append(url)
+        if let submit { submitted.append((url, submit)) }
+    }
     func copy(_ text: String) { copied.append(text) }
     func notify(title: String, text: String) { notifications.append((title, text)) }
     func runInTerminal(_ command: String, app: String) { terminalCommands.append((command, app)) }
@@ -143,7 +147,7 @@ final class EngineTests: XCTestCase {
         config.terminal = "iTerm"
         config.webSearches = [
             WebSearch(keyword: "gg", title: "Google", url: "https://google.com/search?q={query}", fallback: true),
-            WebSearch(keyword: "ai", title: "Ask ChatGPT '{query}'", url: "https://chatgpt.com/?q={query}", fallback: true),
+            WebSearch(keyword: "ai", title: "Ask ChatGPT '{query}'", url: "https://chatgpt.com/?q={query}", fallback: true, autoSubmit: true),
             WebSearch(keyword: "github", title: "my github", url: "https://github.com/me"),
             WebSearch(keyword: "amazon", title: "Amazon", url: "https://amazon.com/s?k={query}", enabled: false, fallback: true),
         ]
@@ -239,23 +243,26 @@ final class EngineTests: XCTestCase {
 
     func testWebSearchKeywordAndStaticURL() async {
         let gg = await engine.results(for: "gg swift & c")
-        XCTAssertEqual(gg.map(\.title), ["Search Google for 'swift & c'"])
+        XCTAssertEqual(gg.map(\.title), ["Search Google"])
         XCTAssertEqual(gg.first?.action, .openURL(URL(string: "https://google.com/search?q=swift%20%26%20c")!))
 
         let ai = await engine.results(for: "ai why")
-        XCTAssertEqual(ai.first?.title, "Ask ChatGPT 'why'")
+        XCTAssertEqual(ai.first?.title, "Ask ChatGPT")
+        XCTAssertEqual(ai.first?.action, .openURL(URL(string: "https://chatgpt.com/?q=why")!, submit: "why"))
+        _ = await run(ai[0])
+        XCTAssertEqual(recorder.submitted.map(\.text), ["why"])
 
         let github = await engine.results(for: "github")
         XCTAssertEqual(github.first?.action, .openURL(URL(string: "https://github.com/me")!))
 
         let disabled = await engine.results(for: "amazon shoes")
-        XCTAssertEqual(disabled.first?.title, "Search Google for 'amazon shoes'", "a disabled keyword falls through to fallbacks")
+        XCTAssertEqual(disabled.first?.title, "Search Google", "a disabled keyword falls through to fallbacks")
     }
 
     func testFallbacksWhenNothingMatches() async {
         let results = await engine.results(for: "what is love")
         XCTAssertEqual(results.map(\.title), [
-            "Search Google for 'what is love'", "Ask ChatGPT 'what is love'", "Search Amazon for 'what is love'",
+            "Search Google", "Ask ChatGPT", "Search Amazon",
         ])
     }
 
@@ -271,7 +278,7 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(recorder.copied, ["14"])
 
         let keyword = await engine.results(for: "gg 2+2")
-        XCTAssertEqual(keyword.first?.title, "Search Google for '2+2'", "a keyword wins over the calculator")
+        XCTAssertEqual(keyword.first?.title, "Search Google", "a keyword wins over the calculator")
     }
 
     func testShutdownMatchesByPrefix() async {

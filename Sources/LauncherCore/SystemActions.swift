@@ -4,19 +4,25 @@ import Foundation
 /// Side effects the engine needs from the system. Tests swap in a recorder.
 @MainActor
 public protocol SystemActions: AnyObject {
-    func open(_ url: URL)
+    /// Opens the URL. With `submit`, presses Return once the focused text box holds it.
+    func open(_ url: URL, submit: String?)
     func copy(_ text: String)
     func notify(title: String, text: String)
     func runInTerminal(_ command: String, app: String)
     func run(_ command: SystemCommand)
 }
 
+extension SystemActions {
+    public func open(_ url: URL) { open(url, submit: nil) }
+}
+
 @MainActor
 public final class LiveSystemActions: SystemActions {
     public init() {}
 
-    public func open(_ url: URL) {
+    public func open(_ url: URL, submit: String?) {
         NSWorkspace.shared.open(url)
+        if let submit { AutoSubmit.start(url: url, text: submit) }
     }
 
     public func copy(_ text: String) {

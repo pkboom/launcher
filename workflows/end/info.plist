@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>bundleid</key>
+	<string>com.pkboom.end</string>
+	<key>connections</key>
+	<dict>
+		<key>3CFB33D1-02B7-44E2-BFF2-6DF576909D38</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>5888EBD0-A832-41A4-AA20-2D6A66671D12</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>5888EBD0-A832-41A4-AA20-2D6A66671D12</key>
+		<array/>
+	</dict>
+	<key>createdby</key>
+	<string>keunbae</string>
+	<key>description</key>
+	<string></string>
+	<key>disabled</key>
+	<false/>
+	<key>name</key>
+	<string>End</string>
+	<key>objects</key>
+	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>argumenttype</key>
+				<integer>2</integer>
+				<key>keyword</key>
+				<string>end</string>
+				<key>subtext</key>
+				<string></string>
+				<key>text</key>
+				<string>End</string>
+				<key>withspace</key>
+				<false/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.input.keyword</string>
+			<key>uid</key>
+			<string>3CFB33D1-02B7-44E2-BFF2-6DF576909D38</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>concurrently</key>
+				<false/>
+				<key>escaping</key>
+				<integer>102</integer>
+				<key>script</key>
+				<string>apps=(
+  "Docker Desktop"
+  "Slack"
+  "DBeaver"
+  "iTerm2"
+  "Visual Studio Code"
+  "AWS VPN Client"
+  "TablePlus"
+)
+
+for app in "${apps[@]}"; do
+echo $app
+  osascript -e "tell application \"$app\" to quit" 
+done
+
+apps=(
+  "Clock"
+  "Spark"
+  "Terminal"
+)
+
+for app in "${apps[@]}"; do
+    killall -9 "$app"
+done</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>type</key>
+				<integer>11</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.action.script</string>
+			<key>uid</key>
+			<string>5888EBD0-A832-41A4-AA20-2D6A66671D12</string>
+			<key>version</key>
+			<integer>2</integer>
+		</dict>
+	</array>
+	<key>readme</key>
+	<string></string>
+	<key>uidata</key>
+	<dict>
+		<key>3CFB33D1-02B7-44E2-BFF2-6DF576909D38</key>
+		<dict>
+			<key>xpos</key>
+			<real>200</real>
+			<key>ypos</key>
+			<real>195</real>
+		</dict>
+		<key>5888EBD0-A832-41A4-AA20-2D6A66671D12</key>
+		<dict>
+			<key>xpos</key>
+			<real>425</real>
+			<key>ypos</key>
+			<real>195</real>
+		</dict>
+	</dict>
+	<key>userconfigurationconfig</key>
+	<array/>
+	<key>webaddress</key>
+	<string></string>
+</dict>
+</plist>

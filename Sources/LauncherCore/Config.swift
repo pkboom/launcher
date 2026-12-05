@@ -13,13 +13,20 @@ public struct WebSearch: Codable, Equatable, Sendable {
     public var fallback: Bool
     /// Optional image file for the result icon. Without it, Launcher uses the site's own icon.
     public var icon: String?
+    /// After the page opens, press Return once its focused text box holds the query.
+    /// For sites like ChatGPT that fill the prompt from the URL but don't send it.
+    public var autoSubmit: Bool
 
-    public init(keyword: String, title: String, url: String, enabled: Bool = true, fallback: Bool = false) {
+    public init(
+        keyword: String, title: String, url: String,
+        enabled: Bool = true, fallback: Bool = false, autoSubmit: Bool = false
+    ) {
         self.keyword = keyword
         self.title = title
         self.url = url
         self.enabled = enabled
         self.fallback = fallback
+        self.autoSubmit = autoSubmit
     }
 
     public init(from decoder: Decoder) throws {
@@ -30,6 +37,7 @@ public struct WebSearch: Codable, Equatable, Sendable {
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         fallback = try c.decodeIfPresent(Bool.self, forKey: .fallback) ?? false
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        autoSubmit = try c.decodeIfPresent(Bool.self, forKey: .autoSubmit) ?? false
     }
 
     /// The icon to show: the chosen image, else the cached site icon, else a symbol.
@@ -64,6 +72,8 @@ public struct Config: Codable, Equatable, Sendable {
     public var webSearches: [WebSearch]
     /// "iTerm" or "Terminal", used by Terminal Command workflow actions.
     public var terminal: String
+    /// Locale for the mic button's speech recognition, e.g. "en-US" or "ko-KR".
+    public var dictationLocale: String
 
     public static let defaultLocalWorkflows = "~/Library/Application Support/Launcher/workflows"
 
@@ -73,12 +83,14 @@ public struct Config: Codable, Equatable, Sendable {
         webSearches: [WebSearch] = [
             WebSearch(keyword: "g", title: "Google", url: "https://www.google.com/search?q={query}", fallback: true),
         ],
-        terminal: String = "Terminal"
+        terminal: String = "Terminal",
+        dictationLocale: String = "en-US"
     ) {
         self.hotKey = hotKey
         self.workflowDirectories = workflowDirectories
         self.webSearches = webSearches
         self.terminal = terminal
+        self.dictationLocale = dictationLocale
     }
 
     public init(from decoder: Decoder) throws {
@@ -88,6 +100,7 @@ public struct Config: Codable, Equatable, Sendable {
         workflowDirectories = try c.decodeIfPresent([String].self, forKey: .workflowDirectories) ?? d.workflowDirectories
         webSearches = try c.decodeIfPresent([WebSearch].self, forKey: .webSearches) ?? d.webSearches
         terminal = try c.decodeIfPresent(String.self, forKey: .terminal) ?? d.terminal
+        dictationLocale = try c.decodeIfPresent(String.self, forKey: .dictationLocale) ?? d.dictationLocale
     }
 
     public var workflowURLs: [URL] {

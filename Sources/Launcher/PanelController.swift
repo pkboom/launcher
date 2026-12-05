@@ -13,6 +13,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     let panel: LauncherPanel
     let model: LauncherModel
     private var keyMonitor: Any?
+    private var holdingOpen = false
     var onOpenSettings: () -> Void = {}
 
     init(engine: Engine) {
@@ -37,6 +38,10 @@ final class PanelController: NSObject, NSWindowDelegate {
 
         model.onHide = { [weak self] in self?.hide() }
         model.onResultsChanged = { [weak self] in self?.layout() }
+        model.holdPanelOpen = { [weak self] work in
+            guard let self else { return await work() }
+            await self.holdOpen(during: work)
+        }
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panel.isKeyWindow,
@@ -97,7 +102,18 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.invalidateShadow()
     }
 
+    private func holdOpen(during work: () async -> Void) async {
+        holdingOpen = true
+        await work()
+        holdingOpen = false
+        guard panel.isVisible else { return }
+        panel.makeKeyAndOrderFront(nil)
+        if let field = model.field { panel.makeFirstResponder(field) }
+        if !panel.isKeyWindow { hide() }
+    }
+
     func windowDidResignKey(_ notification: Notification) {
+        guard !holdingOpen else { return }
         hide()
     }
 }

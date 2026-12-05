@@ -1,4 +1,5 @@
 import AppKit
+import Dictation
 import LauncherCore
 
 @MainActor
@@ -17,16 +18,30 @@ final class LauncherModel: ObservableObject {
     @Published var selection = 0
     @Published private(set) var context: InputContext?
 
+    enum VoicePhase { case idle, awaitingPermission, starting, recording, transcribing }
+    @Published private(set) var voice: VoicePhase = .idle
+    @Published private(set) var voiceError: String?
+    private var permissionRequest: Task<Void, Never>?
+
     let engine: Engine
+    private var dictation: Dictation!
+    private var dictationLocale: String?
     weak var field: NSTextField?
     var onHide: () -> Void = {}
     var onResultsChanged: () -> Void = {}
+    var holdPanelOpen: (() async -> Void) async -> Void = { await $0() }
 
     private var searchTask: Task<Void, Never>?
     private var generation = 0
 
     init(engine: Engine) {
         self.engine = engine
+        refreshDictation()
+    }
+
+    func prepareVoice() {
+        refreshDictation()
+        dictation.prepare()
     }
 
     func reset(query newQuery: String, context newContext: InputContext?) {
@@ -35,6 +50,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func clear() {
+        cancelVoice()
         searchTask?.cancel()
         context = nil
         query = ""
@@ -78,12 +94,85 @@ final class LauncherModel: ObservableObject {
     }
 
     func escape() {
-        if context != nil {
+        if voice != .idle {
+            cancelVoice()
+        } else if context != nil {
             context = nil
             if query.isEmpty { refresh() } else { query = "" }
         } else {
             onHide()
         }
+    }
+
+    func toggleVoice() {
+        switch voice {
+        case .idle: startVoice()
+        case .recording: finishVoice()
+        case .awaitingPermission, .starting, .transcribing: break
+        }
+    }
+
+    func cancelVoice() {
+        guard voice != .idle else { return }
+        voice = .idle
+        dictation.cancel()
+    }
+
+    private func refreshDictation() {
+        let locale = engine.config.dictationLocale
+        guard locale != dictationLocale, voice == .idle else { return }
+        dictationLocale = locale
+        dictation = Dictation(locale: Locale(identifier: locale))
+        dictation.onFailure = { [weak self] in self?.failVoice($0) }
+    }
+
+    private func startVoice() {
+        voiceError = nil
+        refreshDictation()
+        guard Dictation.needsPermissionPrompt else { return beginRecording() }
+        voice = .awaitingPermission
+        guard permissionRequest == nil else { return }
+        permissionRequest = Task {
+            await holdPanelOpen { await Dictation.requestPermissions() }
+            permissionRequest = nil
+            if voice == .awaitingPermission { beginRecording() }
+        }
+    }
+
+    private func beginRecording() {
+        voice = .starting
+        Task {
+            do {
+                try await dictation.start()
+                voice = .recording
+            } catch DictationError.superseded {
+            } catch {
+                failVoice(error)
+            }
+        }
+    }
+
+    private func finishVoice() {
+        voice = .transcribing
+        Task {
+            do {
+                let text = try await dictation.stop()
+                voice = .idle
+                guard !text.isEmpty else { return }
+                var newQuery = query
+                TranscriptJoiner.append(text, to: &newQuery)
+                setQueryMovingCursor(newQuery)
+            } catch DictationError.superseded {
+            } catch {
+                failVoice(error)
+            }
+        }
+    }
+
+    private func failVoice(_ error: Error) {
+        voice = .idle
+        voiceError = error.localizedDescription
+        NSSound.beep()
     }
 
     private func setQueryMovingCursor(_ text: String) {

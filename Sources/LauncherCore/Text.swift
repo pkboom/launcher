@@ -1,5 +1,11 @@
 import Foundation
 
+extension String {
+    var collapsingWhitespace: String {
+        split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+}
+
 /// Fuzzy matching used by list filters.
 public enum Matcher {
     /// Returns a score for `text` against `query`, or nil when it doesn't match.

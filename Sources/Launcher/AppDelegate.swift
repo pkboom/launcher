@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, EngineHost {
 
         fetchIcons()
         if CommandLine.arguments.contains("--show") { panel.show() }
+        _ = requestAccessibilityIfNeeded()
     }
 
     func presentInput(_ context: InputContext) {

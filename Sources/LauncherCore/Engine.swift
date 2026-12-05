@@ -260,14 +260,13 @@ public final class Engine {
     }
 
     private func webSearchItem(_ search: WebSearch, query: String) -> ResultItem {
-        let title = search.title.contains("{query}")
-            ? search.title.replacingOccurrences(of: "{query}", with: query)
-            : "Search \(search.title) for '\(query)'"
         let url = URL(string: search.url.replacingOccurrences(of: "{query}", with: Template.urlEncode(query)))
+        let action: ResultItem.Action =
+            if let url, !query.isEmpty { .openURL(url, submit: search.autoSubmit ? query : nil) } else { .none }
         return ResultItem(
-            id: "web/\(search.keyword)", title: query.isEmpty ? displayTitle(search) : title,
-            subtitle: search.url, icon: search.resultIcon,
-            action: url.flatMap { query.isEmpty ? nil : ResultItem.Action.openURL($0) } ?? .none,
+            id: "web/\(search.keyword)", title: displayTitle(search),
+            icon: search.resultIcon,
+            action: action,
             autocomplete: "\(search.keyword) \(query)"
         )
     }
@@ -275,7 +274,7 @@ public final class Engine {
     private func webSearchSuggestion(_ search: WebSearch) -> ResultItem {
         let action: ResultItem.Action = search.takesQuery
             ? .autocomplete("\(search.keyword) ")
-            : URL(string: search.url).map(ResultItem.Action.openURL) ?? .none
+            : URL(string: search.url).map { .openURL($0) } ?? .none
         return ResultItem(
             id: "web/\(search.keyword)/kw", title: displayTitle(search), subtitle: "\(search.keyword) · \(search.url)",
             icon: search.resultIcon, action: action,
@@ -284,7 +283,10 @@ public final class Engine {
     }
 
     private func displayTitle(_ search: WebSearch) -> String {
-        search.title.replacingOccurrences(of: "{query}", with: "…")
+        guard search.title.contains("{query}") else { return search.takesQuery ? "Search \(search.title)" : search.title }
+        return ["'{query}'", "\"{query}\"", "{query}"]
+            .reduce(search.title) { $0.replacingOccurrences(of: $1, with: "") }
+            .collapsingWhitespace
     }
 
     /// Performs a result. Returns what the UI should do now, plus the task running any workflow.
@@ -298,8 +300,8 @@ public final class Engine {
         switch item.action {
         case .autocomplete(let text):
             return (.setQuery(text), nil)
-        case .openURL(let url):
-            system.open(url)
+        case let .openURL(url, submit):
+            system.open(url, submit: submit)
             return (.hide, nil)
         case .copy(let text):
             system.copy(text)

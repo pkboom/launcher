@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>bundleid</key>
+	<string>com.pkboom.clone</string>
+	<key>connections</key>
+	<dict>
+		<key>3CFB33D1-02B7-44E2-BFF2-6DF576909D38</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>5888EBD0-A832-41A4-AA20-2D6A66671D12</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>5888EBD0-A832-41A4-AA20-2D6A66671D12</key>
+		<array/>
+	</dict>
+	<key>createdby</key>
+	<string>keunbae</string>
+	<key>description</key>
+	<string></string>
+	<key>disabled</key>
+	<false/>
+	<key>name</key>
+	<string>Clone</string>
+	<key>objects</key>
+	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>argumenttype</key>
+				<integer>0</integer>
+				<key>keyword</key>
+				<string>clone</string>
+				<key>subtext</key>
+				<string></string>
+				<key>text</key>
+				<string>git clone</string>
+				<key>withspace</key>
+				<true/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.input.keyword</string>
+			<key>uid</key>
+			<string>3CFB33D1-02B7-44E2-BFF2-6DF576909D38</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>escaping</key>
+				<integer>0</integer>
+				<key>script</key>
+				<string># trim spaces
+url=$(echo {query} | tr -s '[:blank:]')
+
+# remove `git clone`
+url=${url/git clone /}
+
+cd ~/code
+
+git clone $url
+
+if [ $? = 0 ]; then
+  # url starts with either `https://` or `git@`
+  repo=$(echo $url | rev | cut -d/ -f1 | sed "s/tig\.//" | rev)
+
+  code $repo
+
+  exit
+fi
+</string>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.action.terminalcommand</string>
+			<key>uid</key>
+			<string>5888EBD0-A832-41A4-AA20-2D6A66671D12</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+	</array>
+	<key>readme</key>
+	<string></string>
+	<key>uidata</key>
+	<dict>
+		<key>3CFB33D1-02B7-44E2-BFF2-6DF576909D38</key>
+		<dict>
+			<key>xpos</key>
+			<real>200</real>
+			<key>ypos</key>
+			<real>195</real>
+		</dict>
+		<key>5888EBD0-A832-41A4-AA20-2D6A66671D12</key>
+		<dict>
+			<key>xpos</key>
+			<real>425</real>
+			<key>ypos</key>
+			<real>195</real>
+		</dict>
+	</dict>
+	<key>userconfigurationconfig</key>
+	<array/>
+	<key>webaddress</key>
+	<string></string>
+</dict>
+</plist>

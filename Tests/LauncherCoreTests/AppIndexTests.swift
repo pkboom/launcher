@@ -79,6 +79,16 @@ final class AppIndexTests: XCTestCase {
         XCTAssertEqual(names, ["Photoshop", "Todo"])
     }
 
+    func testScanFindsAppsBundledInsideApps() throws {
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("Xcode.app/Contents/Applications/DeviceHub.app"), withIntermediateDirectories: true)
+        XCTAssertEqual(AppIndex.scan([root]).apps.map(\.name).sorted(), ["DeviceHub", "Xcode"])
+    }
+
+    func testSpacedQueryMatchesJoinedName() {
+        XCTAssertEqual(index(["DeviceHub"]).search("device hub").map(\.name), ["DeviceHub"])
+    }
+
     func testAppMatchesSuppressFallbacks() async throws {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("Todo.app"), withIntermediateDirectories: true)
         let config = Config(
@@ -87,7 +97,7 @@ final class AppIndexTests: XCTestCase {
         )
         let results = await engine(appFolders: [root], config: config).results(for: "tod")
         XCTAssertEqual(results.map(\.title), ["Todo"])
-        guard case .openURL(let url) = results.first?.action else { return XCTFail("expected an openURL action") }
+        guard case .openURL(let url, _) = results.first?.action else { return XCTFail("expected an openURL action") }
         XCTAssertTrue(url.path.hasSuffix("/\(root.lastPathComponent)/Todo.app"), url.path)
     }
 }

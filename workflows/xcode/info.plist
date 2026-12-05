@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>bundleid</key>
+	<string></string>
+	<key>connections</key>
+	<dict>
+		<key>01D43958-EC6D-4449-BEB1-C84EB9F11BB0</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>9D657300-F12C-4703-A44D-E5142701428C</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>B89CDC82-9708-4B2E-B140-87DFA3180E63</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>01D43958-EC6D-4449-BEB1-C84EB9F11BB0</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+	</dict>
+	<key>createdby</key>
+	<string>keunbae</string>
+	<key>description</key>
+	<string></string>
+	<key>disabled</key>
+	<false/>
+	<key>name</key>
+	<string>Xcode</string>
+	<key>objects</key>
+	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>argumenttrimmode</key>
+				<integer>0</integer>
+				<key>argumenttype</key>
+				<integer>1</integer>
+				<key>fixedorder</key>
+				<false/>
+				<key>items</key>
+				<string>[{"title":"appleMail","arg":"appleMail"}]</string>
+				<key>keyword</key>
+				<string>xc</string>
+				<key>matchmode</key>
+				<integer>3</integer>
+				<key>runningsubtext</key>
+				<string></string>
+				<key>subtext</key>
+				<string></string>
+				<key>title</key>
+				<string></string>
+				<key>withspace</key>
+				<true/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.input.listfilter</string>
+			<key>uid</key>
+			<string>B89CDC82-9708-4B2E-B140-87DFA3180E63</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>concurrently</key>
+				<false/>
+				<key>escaping</key>
+				<integer>102</integer>
+				<key>script</key>
+				<string>project="$1"
+
+if [[ "$project" == "appleMail" ]]; then
+  open ~/code/rendering-ios/$project/app/applemail.xcodeproj
+elif [[ "$project" == "PreventScreenSaver" ]]; then
+  open /Users/keunbae/code/PreventScreenSaver/PreventScreenSaver.xcodeproj
+fi</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>type</key>
+				<integer>0</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.action.script</string>
+			<key>uid</key>
+			<string>01D43958-EC6D-4449-BEB1-C84EB9F11BB0</string>
+			<key>version</key>
+			<integer>2</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>concurrently</key>
+				<false/>
+				<key>escaping</key>
+				<integer>68</integer>
+				<key>script</key>
+				<string>tell application "System Events"	tell application process "Xcode"		#return every UI element of window 1		#return every UI element				repeat until window ends with ".swift" exists		end repeat				repeat until exists of (1st window whose value of attribute "AXMain" is true)		end repeat				tell window 1			set position to {500, 25}						set size to {1420, 993}		end tell	end tellend tell</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>type</key>
+				<integer>6</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.action.script</string>
+			<key>uid</key>
+			<string>9D657300-F12C-4703-A44D-E5142701428C</string>
+			<key>version</key>
+			<integer>2</integer>
+		</dict>
+	</array>
+	<key>readme</key>
+	<string></string>
+	<key>uidata</key>
+	<dict>
+		<key>01D43958-EC6D-4449-BEB1-C84EB9F11BB0</key>
+		<dict>
+			<key>xpos</key>
+			<real>370</real>
+			<key>ypos</key>
+			<real>85</real>
+		</dict>
+		<key>9D657300-F12C-4703-A44D-E5142701428C</key>
+		<dict>
+			<key>note</key>
+			<string>vscode size &amp; position</string>
+			<key>xpos</key>
+			<real>590</real>
+			<key>ypos</key>
+			<real>85</real>
+		</dict>
+		<key>B89CDC82-9708-4B2E-B140-87DFA3180E63</key>
+		<dict>
+			<key>xpos</key>
+			<real>140</real>
+			<key>ypos</key>
+			<real>85</real>
+		</dict>
+	</dict>
+	<key>userconfigurationconfig</key>
+	<array/>
+	<key>webaddress</key>
+	<string></string>
+</dict>
+</plist>

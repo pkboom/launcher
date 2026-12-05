@@ -18,7 +18,8 @@ public struct AppIndex: Sendable {
 
     public init(apps: [App] = []) { self.apps = apps }
 
-    /// Finds `.app` bundles in `folders` and one level of subfolders, like `/Applications/Adobe Photoshop/`.
+    /// Finds `.app` bundles in `folders` and one level of subfolders, like `/Applications/Adobe Photoshop/`,
+    /// plus apps bundled inside them, like `Xcode.app/Contents/Applications/DeviceHub.app`.
     /// An `.app` URL in `folders` is added as an app, not searched.
     public static func scan(_ folders: [URL]) -> AppIndex {
         let fm = FileManager.default
@@ -27,6 +28,11 @@ public struct AppIndex: Sendable {
         func add(_ url: URL) {
             guard seen.insert(url.resolvingSymlinksInPath().path).inserted else { return }
             apps.append(App(name: url.deletingPathExtension().lastPathComponent, path: url.path))
+            let bundled = url.appendingPathComponent("Contents/Applications")
+            for inner in (try? fm.contentsOfDirectory(at: bundled, includingPropertiesForKeys: nil)) ?? []
+            where inner.pathExtension == "app" {
+                add(inner)
+            }
         }
         for folder in folders {
             if folder.pathExtension == "app" {
@@ -70,6 +76,9 @@ public struct AppIndex: Sendable {
         let lower = name.lowercased()
         if lower == query { return Score.exactName }
         if lower.hasPrefix(query) { return Score.namePrefix }
+        // "device hub" finds "DeviceHub".
+        let compactQuery = query.filter { $0 != " " }
+        if compactQuery != query, lower.filter({ $0 != " " }).hasPrefix(compactQuery) { return Score.namePrefix }
         return wordStarts(name).contains { name[$0...].lowercased().hasPrefix(query) } ? Score.wordPrefix : nil
     }
 

@@ -1,0 +1,15 @@
+{
+  "name": "user.workflow.f905690e-255d-44d3-a52f-5cfec2298fcf",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "alfy": "^2.0.0",
+    "string-similarity-js": "^2.1.4"
+  }
+}

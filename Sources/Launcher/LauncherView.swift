@@ -39,6 +39,7 @@ struct LauncherView: View {
                         .frame(width: 40, height: 40)
                         .help(context.title)
                 }
+                MicButton(model: model)
             }
             .padding(.horizontal, 18)
             .frame(height: Layout.searchHeight(lines: model.lineCount))
@@ -70,6 +71,41 @@ struct LauncherView: View {
             RoundedRectangle(cornerRadius: Layout.cornerRadius, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
         )
+    }
+}
+
+struct MicButton: View {
+    @ObservedObject var model: LauncherModel
+
+    var body: some View {
+        Button(action: model.toggleVoice) {
+            Group {
+                if model.voice == .transcribing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: model.voice == .recording ? "mic.fill" : "mic")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(model.voice == .recording ? Color.red : Color.secondary)
+                        .opacity(model.voice == .starting || model.voice == .awaitingPermission ? 0.4 : 1)
+                        .symbolEffect(.pulse, isActive: model.voice == .recording)
+                }
+            }
+            .frame(width: 30, height: 30)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { if $0 { model.prepareVoice() } }
+        .help(tooltip)
+    }
+
+    private var tooltip: String {
+        switch model.voice {
+        case .idle: model.voiceError ?? "Dictate"
+        case .awaitingPermission, .starting: "Starting the microphone"
+        case .recording: "Click to stop (Esc cancels)"
+        case .transcribing: "Transcribing"
+        }
     }
 }
 

@@ -1,12 +1,14 @@
-// swift-tools-version:5.10
+// swift-tools-version:6.2
 import PackageDescription
 
 let package = Package(
     name: "Launcher",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v26)],
     targets: [
         .target(name: "LauncherCore"),
-        .executableTarget(name: "Launcher", dependencies: ["LauncherCore"]),
+        .target(name: "Dictation", swiftSettings: [.swiftLanguageMode(.v6)]),
+        .executableTarget(name: "Launcher", dependencies: ["LauncherCore", "Dictation"]),
         .testTarget(name: "LauncherCoreTests", dependencies: ["LauncherCore"]),
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )

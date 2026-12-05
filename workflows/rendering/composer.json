@@ -1,0 +1,17 @@
+{
+    "name": "keunbae/user.workflow.691c76b2-d163-43c8-b42f-6e5f9cbfb86e",
+    "autoload": {
+        "psr-4": {
+            "Keunbae\\UserWorkflow691c76b2D16343c8B42f6e5f9cbfb86e\\": "src/"
+        }
+    },
+    "authors": [
+        {
+            "name": "Keunbae Park",
+            "email": "pkboom@users.noreply.github.com"
+        }
+    ],
+    "require": {
+        "joetannenbaum/alfred-workflow": "^0.1.2"
+    }
+}

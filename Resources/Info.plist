@@ -19,11 +19,15 @@
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
+	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>The mic button in the search field turns your speech into a query.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Launcher transcribes your speech on this Mac to fill the search field.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Workflows use AppleScript to control apps such as iTerm, Terminal, and System Events.</string>
 </dict>

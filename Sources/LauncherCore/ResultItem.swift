@@ -14,7 +14,8 @@ public struct ResultItem: Identifiable, Equatable, Sendable {
     public enum Action: Equatable, Sendable {
         /// Replace the query with this text and keep the window open.
         case autocomplete(String)
-        case openURL(URL)
+        /// Open the URL. With `submit`, press Return once the browser's focused text box holds that text.
+        case openURL(URL, submit: String? = nil)
         /// Copy text to the clipboard.
         case copy(String)
         /// Continue a workflow from the object `fromUID`, passing `arg` along.

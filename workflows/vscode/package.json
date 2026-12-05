@@ -1,0 +1,10 @@
+{
+  "name": "user.workflow.e81b28f1-a850-4948-88ea-14b135c08aaa",
+  "version": "1.0.0",
+  "main": "index.js",
+  "type": "module",
+  "dependencies": {
+    "alfy": "^2.0.0",
+    "fzf": "^0.5.2"
+  }
+}

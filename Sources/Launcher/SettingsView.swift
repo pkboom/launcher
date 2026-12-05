@@ -211,6 +211,11 @@ struct WebSearchSettings: View {
                     Toggle("", isOn: field(row.id, \.fallback, false)).labelsHidden()
                 }
                 .width(56)
+                TableColumn("Auto-submit") { row in
+                    Toggle("", isOn: field(row.id, \.autoSubmit, false)).labelsHidden()
+                        .help("Press Return once the page puts your query in its text box, e.g. ChatGPT.")
+                }
+                .width(76)
             } rows: {
                 ForEach(model.config.webSearches.indices, id: \.self) { TableRow(IndexRow(id: $0)) }
             }
