@@ -25,16 +25,7 @@ final class HotKey {
     func register(_ config: HotKeyConfig) throws(HotKeyError) {
         unregister()
         guard let code = KeyCodes.code(for: config.key) else { throw HotKeyError.unknownKey(config.key) }
-        var modifiers: UInt32 = 0
-        for name in config.modifiers.map({ $0.lowercased() }) {
-            switch name {
-            case "cmd", "command": modifiers |= UInt32(cmdKey)
-            case "option", "opt", "alt": modifiers |= UInt32(optionKey)
-            case "control", "ctrl": modifiers |= UInt32(controlKey)
-            case "shift": modifiers |= UInt32(shiftKey)
-            default: break
-            }
-        }
+        let modifiers = config.modifiers.compactMap { Self.modifiers[$0.lowercased()]?.flag }.reduce(0, |)
         let id = EventHotKeyID(signature: OSType(0x4C4E_4348), id: 1)
         let status = RegisterEventHotKey(UInt32(code), modifiers, id, GetApplicationEventTarget(), 0, &hotKeyRef)
         guard status == noErr else { throw HotKeyError.rejected(status) }
@@ -45,11 +36,16 @@ final class HotKey {
         hotKeyRef = nil
     }
 
+    private static let modifiers: [String: (flag: UInt32, symbol: String)] = {
+        let control = (UInt32(controlKey), "⌃"), option = (UInt32(optionKey), "⌥")
+        let shift = (UInt32(shiftKey), "⇧"), command = (UInt32(cmdKey), "⌘")
+        return ["control": control, "ctrl": control, "option": option, "opt": option, "alt": option,
+                "shift": shift, "cmd": command, "command": command]
+    }()
+
     static func describe(_ config: HotKeyConfig) -> String {
-        let symbols = ["control": "⌃", "ctrl": "⌃", "option": "⌥", "opt": "⌥", "alt": "⌥",
-                       "shift": "⇧", "cmd": "⌘", "command": "⌘"]
         let order = ["⌃", "⌥", "⇧", "⌘"]
-        let mods = config.modifiers.compactMap { symbols[$0.lowercased()] }
+        let mods = config.modifiers.compactMap { Self.modifiers[$0.lowercased()]?.symbol }
             .sorted { order.firstIndex(of: $0)! < order.firstIndex(of: $1)! }
         let key = config.key.lowercased() == "space" ? "Space" : config.key.uppercased()
         return mods.joined() + key

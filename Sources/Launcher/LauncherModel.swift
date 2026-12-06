@@ -179,7 +179,7 @@ final class LauncherModel: ObservableObject {
         query = text
         if let field {
             field.stringValue = text
-            field.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+            field.moveCursorToEnd()
         }
     }
 }

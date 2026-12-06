@@ -62,26 +62,28 @@ public struct WorkflowObject: @unchecked Sendable {
         case conditional, argument
         case script, openURL, terminal, notification
         case other(String)
+
+        public init(type: String) {
+            switch type {
+            case "alfred.workflow.input.keyword": self = .keyword
+            case "alfred.workflow.input.listfilter": self = .listFilter
+            case "alfred.workflow.input.scriptfilter": self = .scriptFilter
+            case "alfred.workflow.utility.conditional": self = .conditional
+            case "alfred.workflow.utility.argument": self = .argument
+            case "alfred.workflow.action.script": self = .script
+            case "alfred.workflow.action.openurl": self = .openURL
+            case "alfred.workflow.action.terminalcommand": self = .terminal
+            case "alfred.workflow.output.notification": self = .notification
+            default: self = .other(type)
+            }
+        }
     }
 
     public let uid: String
     public let type: String
     public let config: [String: Any]
 
-    public var kind: Kind {
-        switch type {
-        case "alfred.workflow.input.keyword": .keyword
-        case "alfred.workflow.input.listfilter": .listFilter
-        case "alfred.workflow.input.scriptfilter": .scriptFilter
-        case "alfred.workflow.utility.conditional": .conditional
-        case "alfred.workflow.utility.argument": .argument
-        case "alfred.workflow.action.script": .script
-        case "alfred.workflow.action.openurl": .openURL
-        case "alfred.workflow.action.terminalcommand": .terminal
-        case "alfred.workflow.output.notification": .notification
-        default: .other(type)
-        }
-    }
+    public var kind: Kind { Kind(type: type) }
 
     public var isInput: Bool { [.keyword, .listFilter, .scriptFilter].contains(kind) }
 
@@ -97,6 +99,10 @@ public struct WorkflowObject: @unchecked Sendable {
     public var withSpace: Bool { bool("withspace", default: true) }
     /// 0 = argument required, 1 = optional, 2 = no argument.
     public var argumentType: Int { int("argumenttype") }
+    /// A Conditional's rules, in match order.
+    public var conditions: [[String: Any]] { config["conditions"] as? [[String: Any]] ?? [] }
+    /// A Conditional's label for the output taken when no rule matches.
+    public var elseLabel: String { string("elselabel").isEmpty ? "else" : string("elselabel") }
 }
 
 /// An Alfred workflow folder (`info.plist` plus scripts).
@@ -114,61 +120,48 @@ public struct Workflow: @unchecked Sendable, Identifiable {
     public enum LoadError: Error { case unreadable(URL) }
 
     public static func load(from directory: URL) throws -> Workflow {
-        let plistURL = directory.appendingPathComponent("info.plist")
-        guard let data = try? Data(contentsOf: plistURL),
-              let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-        else { throw LoadError.unreadable(plistURL) }
-
-        var objects: [String: WorkflowObject] = [:]
-        for raw in plist["objects"] as? [[String: Any]] ?? [] {
-            guard let uid = raw["uid"] as? String, let type = raw["type"] as? String else { continue }
-            objects[uid] = WorkflowObject(uid: uid, type: type, config: raw["config"] as? [String: Any] ?? [:])
-        }
-
-        var connections: [String: [Connection]] = [:]
-        for (source, list) in plist["connections"] as? [String: [[String: Any]]] ?? [:] {
-            connections[source] = list.compactMap { c in
-                guard let destination = c["destinationuid"] as? String else { return nil }
-                return Connection(destination: destination, sourceOutput: ConnectionOutput(plistValue: c["sourceoutputuid"] as? String))
-            }
-        }
-
-        let variables = (plist["variables"] as? [String: Any] ?? [:]).mapValues { "\($0)" }
-        let bundleID = plist["bundleid"] as? String ?? ""
+        let doc = try WorkflowDocument.load(from: directory)
+        let objects = Dictionary(doc.objects.map { ($0.uid, $0) }, uniquingKeysWith: { $1 })
         let inputs = objects.values
             .filter { $0.isInput && !$0.keyword.isEmpty }
             .sorted { ($0.keyword, $0.uid) < ($1.keyword, $1.uid) }
 
         return Workflow(
-            id: bundleID.isEmpty ? directory.lastPathComponent : bundleID,
-            name: plist["name"] as? String ?? directory.lastPathComponent,
+            id: doc.bundleID.isEmpty ? directory.lastPathComponent : doc.bundleID,
+            name: doc.name,
             directory: directory,
-            disabled: plist["disabled"] as? Bool ?? false,
-            variables: variables,
+            disabled: doc.disabled,
+            variables: doc.variables,
             objects: objects,
-            connections: connections,
+            connections: doc.connections,
             keywordInputs: inputs
         )
     }
 
-    /// Loads every workflow folder found directly inside `directories`.
-    public static func loadAll(from directories: [URL]) -> [Workflow] {
+    /// Workflow folders (those holding an `info.plist`) directly inside `directory`, sorted by path.
+    public static func folders(in directory: URL) -> [URL] {
         let fm = FileManager.default
-        var result: [Workflow] = []
+        let children = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return children
+            .filter { fm.fileExists(atPath: $0.appendingPathComponent("info.plist").path) }
+            .sorted { $0.path < $1.path }
+    }
+
+    /// Loads every enabled workflow folder found directly inside `directories`. The first folder with a given ID wins.
+    public static func loadAll(from directories: [URL]) -> [Workflow] {
         var seen = Set<String>()
-        for dir in directories {
-            let children = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-            for child in children.sorted(by: { $0.path < $1.path })
-            where fm.fileExists(atPath: child.appendingPathComponent("info.plist").path) {
-                guard let wf = try? load(from: child), !wf.disabled, seen.insert(wf.id).inserted else { continue }
-                result.append(wf)
-            }
+        return directories.flatMap(folders(in:)).compactMap { folder in
+            guard let wf = try? load(from: folder), !wf.disabled, seen.insert(wf.id).inserted else { return nil }
+            return wf
         }
-        return result
     }
 
     /// The icon for an object: `<uid>.png` if present, else the workflow's `icon.png`.
     public func iconPath(for uid: String? = nil) -> String? {
+        Self.iconPath(in: directory, for: uid)
+    }
+
+    public static func iconPath(in directory: URL, for uid: String? = nil) -> String? {
         let fm = FileManager.default
         if let uid {
             let own = directory.appendingPathComponent("\(uid).png").path
@@ -179,7 +172,18 @@ public struct Workflow: @unchecked Sendable, Identifiable {
     }
 
     public func icon(for uid: String? = nil) -> ResultItem.Icon {
-        iconPath(for: uid).map(ResultItem.Icon.file) ?? .symbol("gearshape.2")
+        Self.icon(in: directory, for: uid)
+    }
+
+    public static func icon(in directory: URL, for uid: String? = nil) -> ResultItem.Icon {
+        iconPath(in: directory, for: uid).map(ResultItem.Icon.file) ?? .symbol("gearshape.2")
+    }
+}
+
+extension URL {
+    func resolving(_ path: String) -> String {
+        let expanded = (path as NSString).expandingTildeInPath
+        return expanded.hasPrefix("/") ? expanded : appendingPathComponent(expanded).path
     }
 }
 

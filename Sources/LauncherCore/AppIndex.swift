@@ -14,9 +14,13 @@ public struct AppIndex: Sendable {
         ].map { URL(fileURLWithPath: $0) } + [home.appendingPathComponent("Applications")]
     }()
 
-    public private(set) var apps: [App] = []
+    public let apps: [App]
+    private let keys: [SearchKey]
 
-    public init(apps: [App] = []) { self.apps = apps }
+    public init(apps: [App] = []) {
+        self.apps = apps
+        keys = apps.map { SearchKey($0.name) }
+    }
 
     /// Finds `.app` bundles in `folders` and one level of subfolders, like `/Applications/Adobe Photoshop/`,
     /// plus apps bundled inside them, like `Xcode.app/Contents/Applications/DeviceHub.app`.
@@ -58,8 +62,9 @@ public struct AppIndex: Sendable {
     public func search(_ query: String) -> [App] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return [] }
-        let scored: [(app: App, score: Int)] = apps.compactMap { app in
-            Self.score(app.name, query: q).map { (app, $0) }
+        let compactQuery = q.filter { $0 != " " }
+        let scored: [(app: App, score: Int)] = zip(apps, keys).compactMap { app, key in
+            key.score(query: q, compactQuery: compactQuery).map { (app, $0) }
         }
         return scored.sorted { a, b in
             if a.score != b.score { return a.score > b.score }
@@ -72,14 +77,23 @@ public struct AppIndex: Sendable {
         static let exactName = 1000, namePrefix = 800, wordPrefix = 600
     }
 
-    private static func score(_ name: String, query: String) -> Int? {
-        let lower = name.lowercased()
-        if lower == query { return Score.exactName }
-        if lower.hasPrefix(query) { return Score.namePrefix }
-        // "device hub" finds "DeviceHub".
-        let compactQuery = query.filter { $0 != " " }
-        if compactQuery != query, lower.filter({ $0 != " " }).hasPrefix(compactQuery) { return Score.namePrefix }
-        return wordStarts(name).contains { name[$0...].lowercased().hasPrefix(query) } ? Score.wordPrefix : nil
+    private struct SearchKey: Sendable {
+        let lower: String
+        let compact: String
+        let wordSuffixes: [String]
+
+        init(_ name: String) {
+            lower = name.lowercased()
+            compact = lower.filter { $0 != " " }
+            wordSuffixes = AppIndex.wordStarts(name).map { name[$0...].lowercased() }
+        }
+
+        func score(query: String, compactQuery: String) -> Int? {
+            if lower == query { return Score.exactName }
+            if lower.hasPrefix(query) { return Score.namePrefix }
+            if compactQuery != query, compact.hasPrefix(compactQuery) { return Score.namePrefix }
+            return wordSuffixes.contains { $0.hasPrefix(query) } ? Score.wordPrefix : nil
+        }
     }
 
     private static func wordStarts(_ name: String) -> [String.Index] {

@@ -15,8 +15,7 @@ enum NodeGeometry {
 
     static func conditionRows(of object: WorkflowObject) -> [(id: ConnectionOutput, label: String, rule: String, isElse: Bool)] {
         guard object.kind == .conditional else { return [(.main, "", "", false)] }
-        let conditions = object.config["conditions"] as? [[String: Any]] ?? []
-        var rows: [(ConnectionOutput, String, String, Bool)] = conditions.map { c in
+        var rows: [(ConnectionOutput, String, String, Bool)] = object.conditions.map { c in
             let match = c["matchstring"] as? String ?? ""
             let input = (c["inputstring"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let op = ConditionMatchMode(condition: c).symbol
@@ -25,7 +24,7 @@ enum NodeGeometry {
             return (ConnectionOutput(plistValue: c["uid"] as? String), label, rule, false)
         }
         if !object.bool("hideelse") {
-            rows.append((.main, object.string("elselabel").isEmpty ? "else" : object.string("elselabel"), "otherwise", true))
+            rows.append((.main, object.elseLabel, "otherwise", true))
         }
         return rows
     }
@@ -62,8 +61,10 @@ struct NodeStyle {
     let symbol: String
     let color: Color
 
-    init(_ object: WorkflowObject) {
-        switch object.kind {
+    init(_ object: WorkflowObject) { self.init(object.kind) }
+
+    init(_ kind: WorkflowObject.Kind) {
+        switch kind {
         case .keyword: (title, symbol, color) = ("Keyword", "textformat", .purple)
         case .listFilter: (title, symbol, color) = ("List Filter", "list.bullet", .purple)
         case .scriptFilter: (title, symbol, color) = ("Script Filter", "line.3.horizontal.decrease", .purple)
@@ -362,7 +363,7 @@ struct NodeCard: View {
     }
 
     private var conditionCount: String {
-        let count = (object.config["conditions"] as? [[String: Any]] ?? []).count
+        let count = object.conditions.count
         return count == 1 ? "1 condition" : "\(count) conditions"
     }
 }

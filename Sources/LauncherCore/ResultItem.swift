@@ -2,7 +2,7 @@ import Foundation
 
 /// One row in the launcher's result list.
 public struct ResultItem: Identifiable, Equatable, Sendable {
-    public enum Icon: Equatable, Sendable {
+    public enum Icon: Hashable, Sendable {
         /// An image file (PNG, ICNS, …).
         case file(String)
         /// The Finder icon of a file or folder.

@@ -76,6 +76,10 @@ public struct Config: Codable, Equatable, Sendable {
     public var dictationLocale: String
 
     public static let defaultLocalWorkflows = "~/Library/Application Support/Launcher/workflows"
+    /// `~/Library/Application Support/Launcher`, home of usage data, icons and workflow data.
+    public static let supportDirectory = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Launcher")
 
     public init(
         hotKey: HotKeyConfig = HotKeyConfig(key: "space", modifiers: ["option"]),

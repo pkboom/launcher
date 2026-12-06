@@ -18,7 +18,6 @@ final class MicCapture {
     private let engine = AVAudioEngine()
     private var sink: SpeechSession?
     private var configurationObserver: (any NSObjectProtocol)?
-    /// Called when the mic stops on its own after failing to restart on an audio device change.
     var onFailure: (any Error) -> Void = { _ in }
 
     init() {

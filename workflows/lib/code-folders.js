@@ -1,11 +1,7 @@
-// Folder list for the `co` and `cl` workflows. inboxmonster* folders also show
-// their branch, merged status and PR title. The branch is read live from
-// .git/HEAD; the status and PR title come from a cache that
-// refresh-branches.js fills in the background, because git fetch and gh take
-// seconds.
 import { readdirSync, readFileSync, statSync, openSync, closeSync, unlinkSync } from "fs";
 import { join } from "path";
 import { spawn } from "child_process";
+import { Fzf } from "fzf";
 import { CODE_DIR, CACHE_FILE, LOCK_FILE, INBOXMONSTER, branchLabel } from "./paths.js";
 
 const REFRESH_AFTER_MS = 60_000;
@@ -41,18 +37,22 @@ function currentBranch(folderPath) {
   }
 }
 
+function tryCreateLock() {
+  try {
+    closeSync(openSync(LOCK_FILE, "wx"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function refreshInBackground() {
   if (ageMs(CACHE_FILE) < REFRESH_AFTER_MS) return;
   if (ageMs(LOCK_FILE) < LOCK_TIMEOUT_MS) return;
   try {
     unlinkSync(LOCK_FILE);
   } catch {}
-  try {
-    // "wx" fails if another keystroke's run created the lock first.
-    closeSync(openSync(LOCK_FILE, "wx"));
-  } catch {
-    return;
-  }
+  if (!tryCreateLock()) return;
   spawn(process.execPath, [new URL("./refresh-branches.js", import.meta.url).pathname], {
     detached: true,
     stdio: "ignore",
@@ -72,7 +72,6 @@ export function codeFolderItems() {
       const branch = INBOXMONSTER.test(name) ? currentBranch(arg) : null;
       if (!branch) return { title: name, arg };
 
-      // Use cached status and PR title only if they belong to the current branch.
       const cached = cache[name]?.branch === branch ? cache[name] : {};
       return {
         title: `${name}: ${branchLabel(branch)}${cached.status ?? ""}`,
@@ -80,4 +79,16 @@ export function codeFolderItems() {
         arg,
       };
     });
+}
+
+const RENDERING_FOLDERS = ["rendering-ios", "rendering-extension"].map((title) => ({
+  title,
+  arg: join(CODE_DIR, title),
+}));
+
+export function codeFolderResults(input) {
+  if (input === "re" || input === "ren") return RENDERING_FOLDERS;
+  const items = codeFolderItems();
+  if (!input) return items;
+  return new Fzf(items, { selector: (item) => item.title }).find(input).map((entry) => entry.item);
 }

@@ -5,7 +5,8 @@ import SwiftUI
 enum Layout {
     static let width: CGFloat = 680
     static let searchHeight: CGFloat = 54
-    static let rowHeight: CGFloat = 54
+    static let titleRowHeight: CGFloat = 44
+    static let subtitleRowHeight: CGFloat = 58
     static let visibleRows = 8
     static let cornerRadius: CGFloat = 16
     static let lineHeight: CGFloat = 34
@@ -15,9 +16,14 @@ enum Layout {
         searchHeight + CGFloat(min(max(lines, 1), maxLines) - 1) * lineHeight
     }
 
-    static func height(rows: Int, lines: Int = 1) -> CGFloat {
+    static func rowHeight(_ item: ResultItem) -> CGFloat {
+        item.subtitle.isEmpty ? titleRowHeight : subtitleRowHeight
+    }
+
+    static func height(results: [ResultItem], lines: Int = 1) -> CGFloat {
         let search = searchHeight(lines: lines)
-        return rows == 0 ? search : search + 1 + CGFloat(min(rows, visibleRows)) * rowHeight + 6
+        guard !results.isEmpty else { return search }
+        return search + 1 + results.prefix(visibleRows).map(rowHeight).reduce(0, +) + 6
     }
 }
 
@@ -56,7 +62,7 @@ struct LauncherView: View {
                 }
             }
         }
-        .frame(width: Layout.width, height: Layout.height(rows: model.results.count, lines: model.lineCount), alignment: .top)
+        .frame(width: Layout.width, height: Layout.height(results: model.results, lines: model.lineCount), alignment: .top)
         .background(Color.white)
         .environment(\.colorScheme, .light)
         .clipShape(RoundedRectangle(cornerRadius: Layout.cornerRadius, style: .continuous))
@@ -128,7 +134,7 @@ struct ResultRow: View {
         }
         .foregroundStyle(selected ? Color.white : Color.primary)
         .padding(.horizontal, 12)
-        .frame(height: Layout.rowHeight)
+        .frame(height: Layout.rowHeight(item))
         .background(
             RoundedRectangle(cornerRadius: 8)
                 .fill(selected ? Color.accentColor : Color.clear)
@@ -137,7 +143,6 @@ struct ResultRow: View {
     }
 }
 
-/// An NSTextField so arrow keys, Return, Tab and Escape reach the model before the field editor.
 struct SearchField: NSViewRepresentable {
     @ObservedObject var model: LauncherModel
     static let font = NSFont.systemFont(ofSize: 28, weight: .regular)
@@ -159,7 +164,7 @@ struct SearchField: NSViewRepresentable {
     func updateNSView(_ field: NSTextField, context: Context) {
         if field.stringValue != model.query {
             field.stringValue = model.query
-            field.currentEditor()?.selectedRange = NSRange(location: (model.query as NSString).length, length: 0)
+            field.moveCursorToEnd()
         }
     }
 
@@ -194,6 +199,16 @@ struct SearchField: NSViewRepresentable {
     }
 }
 
+extension URL {
+    var tildePath: String { (path as NSString).abbreviatingWithTildeInPath }
+}
+
+extension NSTextField {
+    func moveCursorToEnd() {
+        currentEditor()?.selectedRange = NSRange(location: (stringValue as NSString).length, length: 0)
+    }
+}
+
 @MainActor
 enum IconCache {
     private static var cache: [ResultItem.Icon: NSImage] = [:]
@@ -214,15 +229,5 @@ enum IconCache {
         }
         cache[icon] = image
         return image
-    }
-}
-
-extension ResultItem.Icon: Hashable {
-    public func hash(into hasher: inout Hasher) {
-        switch self {
-        case .file(let p): hasher.combine(0); hasher.combine(p)
-        case .fileIcon(let p): hasher.combine(1); hasher.combine(p)
-        case .symbol(let s): hasher.combine(2); hasher.combine(s)
-        }
     }
 }

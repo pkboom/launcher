@@ -54,6 +54,8 @@ private final class Output: @unchecked Sendable {
 }
 
 public enum ScriptRunner {
+    private static let outputGraceAfterExit: DispatchTimeInterval = .milliseconds(300)
+
     public static let fallbackPATH =
         "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -110,9 +112,7 @@ public enum ScriptRunner {
             let file = try temp("js")
             return ("/usr/bin/osascript", ["-l", "JavaScript", file.path] + args, file)
         case 8:
-            let path = (spec.scriptFile as NSString).expandingTildeInPath
-            let file = path.hasPrefix("/") ? path : directory.appendingPathComponent(path).path
-            return (file, [argument], nil)
+            return (directory.resolving(spec.scriptFile), [argument], nil)
         default:
             return ("/bin/bash", ["-c", body, "bash"] + args, nil)
         }
@@ -137,8 +137,6 @@ public enum ScriptRunner {
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                // Collect output as it arrives. When the script exits, wait briefly for the rest,
-                // then return even if a background child still holds the pipe open.
                 let stdout = Output(), stderr = Output()
                 let group = DispatchGroup()
                 for (pipe, sink) in [(out, stdout), (err, stderr)] {
@@ -153,13 +151,16 @@ public enum ScriptRunner {
                         }
                     }
                 }
+                func abandonPipesHeldOpenByChildren() {
+                    for (pipe, sink) in [(out, stdout), (err, stderr)] {
+                        pipe.fileHandleForReading.readabilityHandler = nil
+                        if sink.claimFinish() { group.leave() }
+                    }
+                }
                 process.terminationHandler = { p in
                     DispatchQueue.global().async {
-                        if group.wait(timeout: .now() + 0.3) == .timedOut {
-                            for (pipe, sink) in [(out, stdout), (err, stderr)] {
-                                pipe.fileHandleForReading.readabilityHandler = nil
-                                if sink.claimFinish() { group.leave() }
-                            }
+                        if group.wait(timeout: .now() + outputGraceAfterExit) == .timedOut {
+                            abandonPipesHeldOpenByChildren()
                         }
                         continuation.resume(returning: ScriptResult(
                             stdout: String(decoding: stdout.data, as: UTF8.self),

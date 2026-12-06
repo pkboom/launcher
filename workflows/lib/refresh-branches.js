@@ -1,6 +1,3 @@
-// Fetches origin, works out whether each inboxmonster* branch is merged, and
-// asks gh for its PR title. Writes the result to CACHE_FILE for
-// code-folders.js. Started detached by code-folders.js; removes LOCK_FILE when done.
 import { readdirSync, statSync, existsSync, writeFileSync, renameSync, unlinkSync } from "fs";
 import { join } from "path";
 import { execFile } from "child_process";
@@ -22,8 +19,6 @@ async function gitOk(cwd, args) {
   }
 }
 
-// One gh call for both the PR title and its state. A closed or merged PR means
-// the branch is done, even if its commits never landed on develop.
 async function prInfo(cwd, branch) {
   try {
     const { stdout } = await execFileAsync("gh", ["pr", "view", branch, "--json", "state,title"], {
@@ -51,20 +46,16 @@ async function isMerged(folderPath, branch, refsRefreshed, prPromise) {
   const hasRemoteBranch = await gitOk(folderPath, ["show-ref", "--verify", "--quiet", `refs/remotes/origin/${branch}`]);
   const branchRef = hasRemoteBranch ? `origin/${branch}` : "HEAD";
 
-  // Merge, rebase or fast-forward.
   if (await gitOk(folderPath, ["merge-base", "--is-ancestor", branchRef, "origin/develop"])) return true;
 
-  // Squash merge.
   try {
     const { stdout: devTree } = await git(folderPath, ["rev-parse", "origin/develop^{tree}"]);
     const { stdout: mergedTree } = await git(folderPath, ["merge-tree", "--write-tree", "origin/develop", branchRef]);
     if (devTree.trim() === mergedTree.trim().split("\n")[0]) return true;
   } catch {}
 
-  // The PR deleted the remote branch.
   if (refsRefreshed && !hasRemoteBranch) return true;
 
-  // The PR was closed or merged on GitHub.
   const state = (await prPromise)?.state;
   return state === "CLOSED" || state === "MERGED";
 }
@@ -77,7 +68,6 @@ async function folderStatus(folder, refsRefreshed) {
     const branch = stdout.trim();
     if (branch === "develop") return { branch };
 
-    // Start the network call early so it overlaps the local git checks.
     const prPromise = prInfo(folderPath, branch);
     let status;
     try {

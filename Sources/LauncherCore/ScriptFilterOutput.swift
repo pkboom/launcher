@@ -54,8 +54,7 @@ public struct ScriptFilterOutput: Equatable, Sendable {
 
     private static func icon(_ value: Any?, directory: URL) -> ResultItem.Icon? {
         guard let d = value as? [String: Any], let path = d["path"] as? String, !path.isEmpty else { return nil }
-        let expanded = (path as NSString).expandingTildeInPath
-        let absolute = expanded.hasPrefix("/") ? expanded : directory.appendingPathComponent(expanded).path
+        let absolute = directory.resolving(path)
         return (d["type"] as? String) == "fileicon" ? .fileIcon(absolute) : .file(absolute)
     }
 }

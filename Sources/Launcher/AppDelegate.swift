@@ -97,11 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, EngineHost {
                 guard let self else { return }
                 if recording { self.hotKey.unregister() } else { self.registerHotKey() }
             }
-            model.editor.onSaved = { [weak self] in
-                guard let self else { return }
-                self.engine.reloadWorkflows()
-                self.settings?.model.workflows = self.engine.workflows
-            }
+            model.editor.onSaved = { [weak self] in self?.engine.reloadWorkflows() }
             settings = SettingsWindowController(model: model)
         }
         guard let settings else { return }
@@ -111,7 +107,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, EngineHost {
             registerHotKey()
         }
         settings.model.replaceWithoutSaving(engine.config)
-        settings.model.workflows = engine.workflows
         settings.model.editor.reload(folders: engine.config.workflowURLs)
         settings.show()
     }
@@ -129,23 +124,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, EngineHost {
             return
         }
         let hotKeyChanged = config.hotKey != engine.config.hotKey
-        let foldersChanged = config.workflowDirectories != engine.config.workflowDirectories
-        if foldersChanged { engine.update(config: config) } else { engine.setConfig(config) }
+        engine.update(config: config)
         fetchIcons()
-        settings?.model.workflows = engine.workflows
         if hotKeyChanged && settings?.model.recordingHotKey != true {
             registerHotKey()
-        }
-    }
-
-    @objc private func reloadConfig() {
-        do {
-            engine.update(config: try ConfigStore.load())
-            settings?.model.replaceWithoutSaving(engine.config)
-            fetchIcons()
-            registerHotKey()
-        } catch {
-            showError("Config has an error", detail: "\(error)")
         }
     }
 

@@ -115,8 +115,7 @@ public struct WorkflowDocument {
     }
 
     private mutating func pruneConnections(ofRemovedConditionsIn uid: String) {
-        let conditions = object(uid)?.config["conditions"] as? [[String: Any]] ?? []
-        let ids = Set(conditions.compactMap { $0["uid"] as? String })
+        let ids = Set((object(uid)?.conditions ?? []).compactMap { $0["uid"] as? String })
         var all = rawConnections
         all[uid] = (all[uid] ?? []).filter { c in
             guard let output = c["sourceoutputuid"] as? String else { return true }

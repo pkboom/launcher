@@ -1,0 +1,8 @@
+{
+  "name": "launcher-workflows-lib",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fzf": "^0.5.2"
+  }
+}

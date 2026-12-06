@@ -31,7 +31,7 @@ struct WorkflowEditorView: View {
             Button("Create") { model.createWorkflow(named: newName) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The workflow is saved in \(model.folders.first.map(Self.display) ?? "your workflow folder").")
+            Text("The workflow is saved in \(model.folders.first?.tildePath ?? "your workflow folder").")
         }
         .confirmationDialog(
             "Move “\(model.document?.name ?? "")” to the Trash?", isPresented: $confirmingDelete
@@ -49,7 +49,7 @@ struct WorkflowEditorView: View {
         VStack(spacing: 0) {
             List(model.entries, selection: $model.selectedDirectory) { entry in
                 HStack(spacing: 12) {
-                    if let path = entry.iconPath, let image = NSImage(contentsOfFile: path) {
+                    if let path = Workflow.iconPath(in: entry.directory), let image = NSImage(contentsOfFile: path) {
                         Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).frame(width: 36, height: 36)
                     } else {
                         Image(systemName: "gearshape.2").font(.system(size: 24)).frame(width: 36, height: 36)
@@ -125,22 +125,12 @@ struct WorkflowEditorView: View {
 
     private var addMenu: some View {
         Menu {
-            Section("Inputs") {
-                addButton("Keyword", "alfred.workflow.input.keyword")
-                addButton("List Filter", "alfred.workflow.input.listfilter")
-                addButton("Script Filter", "alfred.workflow.input.scriptfilter")
-            }
-            Section("Actions") {
-                addButton("Run Script", "alfred.workflow.action.script")
-                addButton("Open URL", "alfred.workflow.action.openurl")
-                addButton("Terminal Command", "alfred.workflow.action.terminalcommand")
-            }
-            Section("Utilities") {
-                addButton("Conditional", "alfred.workflow.utility.conditional")
-                addButton("Arg and Vars", "alfred.workflow.utility.argument")
-            }
-            Section("Outputs") {
-                addButton("Post Notification", "alfred.workflow.output.notification")
+            ForEach(Self.addSections, id: \.title) { section in
+                Section(section.title) {
+                    ForEach(section.types, id: \.self) { type in
+                        addButton(NodeStyle(WorkflowObject.Kind(type: type)).title, type)
+                    }
+                }
             }
         } label: {
             Image(systemName: "plus")
@@ -150,6 +140,11 @@ struct WorkflowEditorView: View {
         .help("Add an object")
     }
 
+    private static let addSections: [(title: String, types: [String])] =
+        [("Inputs", "input"), ("Actions", "action"), ("Utilities", "utility"), ("Outputs", "output")].map { title, group in
+            (title, WorkflowDocument.creatableTypes.map(\.type).filter { $0.hasPrefix("alfred.workflow.\(group).") })
+        }
+
     private func addButton(_ title: String, _ type: String) -> some View {
         Button(title) {
             model.addObject(type: type)
@@ -157,9 +152,6 @@ struct WorkflowEditorView: View {
         }
     }
 
-    static func display(_ url: URL) -> String {
-        url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
-    }
 }
 
 private struct NodeID: Identifiable {
@@ -181,10 +173,10 @@ struct WorkflowDetails: View {
         .frame(minHeight: 260)
         .onAppear {
             bundleID = model.document?.bundleID ?? ""
-            rows = (model.document?.variables ?? [:]).map { KeyValueRow(key: $0.key, value: $0.value) }.sorted { $0.key < $1.key }
+            rows = KeyValueRow.rows(from: model.document?.variables ?? [:])
         }
         .onDisappear {
-            let vars = Dictionary(rows.filter { !$0.key.isEmpty }.map { ($0.key, $0.value) }) { a, _ in a }
+            let vars = rows.dictionary
             let id = bundleID
             model.edit {
                 $0.variables = vars
@@ -223,7 +215,7 @@ struct FolderList: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let path = WorkflowEditorView.display(url)
+        let path = url.tildePath
         if !settings.config.workflowDirectories.contains(path) { settings.config.workflowDirectories.append(path) }
     }
 

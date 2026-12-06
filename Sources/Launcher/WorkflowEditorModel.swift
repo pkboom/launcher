@@ -6,11 +6,6 @@ struct WorkflowEntry: Identifiable, Hashable {
     let name: String
     let disabled: Bool
     var id: URL { directory }
-
-    var iconPath: String? {
-        let path = directory.appendingPathComponent("icon.png").path
-        return FileManager.default.fileExists(atPath: path) ? path : nil
-    }
 }
 
 @MainActor
@@ -29,14 +24,8 @@ final class WorkflowEditorModel: ObservableObject {
 
     func reload(folders: [URL]) {
         self.folders = folders
-        let fm = FileManager.default
-        var found: [WorkflowEntry] = []
-        for folder in folders {
-            let children = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-            for dir in children where fm.fileExists(atPath: dir.appendingPathComponent("info.plist").path) {
-                guard let doc = try? WorkflowDocument.load(from: dir) else { continue }
-                found.append(WorkflowEntry(directory: dir, name: doc.name, disabled: doc.disabled))
-            }
+        let found = folders.flatMap(Workflow.folders(in:)).compactMap { dir in
+            (try? WorkflowDocument.load(from: dir)).map { WorkflowEntry(directory: dir, name: $0.name, disabled: $0.disabled) }
         }
         entries = found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         if let selected = selectedDirectory, !entries.contains(where: { $0.directory == selected }) {

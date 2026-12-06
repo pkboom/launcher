@@ -9,7 +9,6 @@ func render(size: CGFloat) -> NSBitmapImageRep {
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     let scale = size / 1024
 
-    // macOS icon tile: 824pt rounded square centered in 1024, with a soft shadow.
     let tile = NSRect(x: 100 * scale, y: 100 * scale, width: 824 * scale, height: 824 * scale)
     let shape = NSBezierPath(roundedRect: tile, xRadius: 185 * scale, yRadius: 185 * scale)
     NSGraphicsContext.saveGraphicsState()

@@ -76,7 +76,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
         if let field = model.field {
             panel.makeFirstResponder(field)
-            field.currentEditor()?.selectedRange = NSRange(location: (query as NSString).length, length: 0)
+            field.moveCursorToEnd()
         }
     }
 
@@ -86,7 +86,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     func layout(reposition: Bool = false) {
-        let height = Layout.height(rows: model.results.count, lines: model.lineCount)
+        let height = Layout.height(results: model.results, lines: model.lineCount)
         var frame = panel.frame
         if reposition || !panel.isVisible {
             let mouse = NSEvent.mouseLocation

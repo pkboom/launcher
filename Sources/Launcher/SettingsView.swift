@@ -8,12 +8,11 @@ import SwiftUI
 final class SettingsModel: ObservableObject {
     @Published var config: Config {
         didSet {
-            guard config != oldValue, !suppressSave else { return }
-            scheduleSave()
+            guard config != oldValue else { return }
             if config.workflowDirectories != oldValue.workflowDirectories { editor.reload(folders: config.workflowURLs) }
+            if !suppressSave { scheduleSave() }
         }
     }
-    @Published var workflows: [Workflow] = []
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published var recordingHotKey = false {
         didSet { onRecordingChange(recordingHotKey) }
@@ -43,11 +42,9 @@ final class SettingsModel: ObservableObject {
 
     func replaceWithoutSaving(_ newConfig: Config) {
         saveTask?.cancel()
-        let foldersChanged = newConfig.workflowDirectories != config.workflowDirectories
         suppressSave = true
         config = newConfig
         suppressSave = false
-        if foldersChanged { editor.reload(folders: newConfig.workflowURLs) }
     }
     private var suppressSave = false
     var onRecordingChange: (Bool) -> Void = { _ in }
@@ -116,7 +113,7 @@ struct GeneralSettings: View {
             ))
             LabeledContent("Config file") {
                 HStack {
-                    Text(ConfigStore.defaultURL.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                    Text(ConfigStore.defaultURL.tildePath)
                         .foregroundStyle(.secondary).textSelection(.enabled)
                     Button("Show in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([ConfigStore.defaultURL])
@@ -255,9 +252,12 @@ struct WebSearchSettings: View {
     private func remove() {
         guard let i = selection, model.config.webSearches.indices.contains(i) else { return }
         selection = nil
-        // End any text edit first so it can't write into a row that no longer exists.
-        NSApp.keyWindow?.makeFirstResponder(nil)
+        commitPendingTextEdit()
         model.config.webSearches.remove(at: i)
+    }
+
+    private func commitPendingTextEdit() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
     }
 
     private func move(_ delta: Int) {
@@ -291,7 +291,7 @@ struct SearchIconButton: View {
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        onChange(url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+        onChange(url.tildePath)
     }
 }
 

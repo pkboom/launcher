@@ -3,9 +3,10 @@ import Foundation
 
 /// Downloads and caches each web search site's icon, fetched from the site itself.
 public enum FaviconStore {
-    public static var directory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Launcher/Icons")
+    public static let directory = Config.supportDirectory.appendingPathComponent("Icons")
+
+    private static func iconFile(_ host: String) -> URL {
+        directory.appendingPathComponent("\(host).png")
     }
 
     /// The host whose icon represents a URL template, e.g. "chatgpt.com".
@@ -17,14 +18,14 @@ public enum FaviconStore {
 
     public static func cachedPath(forTemplate template: String) -> String? {
         guard let host = host(for: template) else { return nil }
-        let path = directory.appendingPathComponent("\(host).png").path
+        let path = iconFile(host).path
         return FileManager.default.fileExists(atPath: path) ? path : nil
     }
 
     /// Fetches icons that aren't cached yet. Failed hosts are retried on the next call.
     public static func fetchMissing(for templates: [String]) async {
         let hosts = Set(templates.compactMap(host(for:)))
-            .filter { !FileManager.default.fileExists(atPath: directory.appendingPathComponent("\($0).png").path) }
+            .filter { !FileManager.default.fileExists(atPath: iconFile($0).path) }
         guard !hosts.isEmpty else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         await withTaskGroup(of: Void.self) { group in
@@ -33,29 +34,27 @@ public enum FaviconStore {
     }
 
     private static func fetch(_ host: String) async {
-        let candidates = ["apple-touch-icon.png", "apple-touch-icon-precomposed.png", "favicon.ico"]
-        var request = URLRequest(url: URL(string: "https://\(host)/")!, timeoutInterval: 8)
+        let site = URL(string: "https://\(host)/")!
+        var request = URLRequest(url: site, timeoutInterval: 8)
         request.setValue("Mozilla/5.0 (Macintosh) Launcher", forHTTPHeaderField: "User-Agent")
-        for name in candidates {
-            request.url = URL(string: "https://\(host)/\(name)")
-            guard let (data, response) = try? await URLSession.shared.data(for: request),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  let png = pngData(data)
-            else { continue }
-            try? png.write(to: directory.appendingPathComponent("\(host).png"), options: .atomic)
-            return
-        }
-        request.url = URL(string: "https://\(host)/")
-        guard let (html, _) = try? await URLSession.shared.data(for: request) else { return }
-        for href in iconLinks(in: String(decoding: html, as: UTF8.self)) {
-            guard let url = URL(string: href, relativeTo: URL(string: "https://\(host)/")) else { continue }
+
+        func download(_ url: URL) async -> Bool {
             request.url = url
             guard let (data, response) = try? await URLSession.shared.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let png = pngData(data)
-            else { continue }
-            try? png.write(to: directory.appendingPathComponent("\(host).png"), options: .atomic)
-            return
+            else { return false }
+            try? png.write(to: iconFile(host), options: .atomic)
+            return true
+        }
+
+        for name in ["apple-touch-icon.png", "apple-touch-icon-precomposed.png", "favicon.ico"] {
+            if await download(site.appendingPathComponent(name)) { return }
+        }
+        request.url = site
+        guard let (html, _) = try? await URLSession.shared.data(for: request) else { return }
+        for href in iconLinks(in: String(decoding: html, as: UTF8.self)) {
+            if let url = URL(string: href, relativeTo: site), await download(url) { return }
         }
     }
 

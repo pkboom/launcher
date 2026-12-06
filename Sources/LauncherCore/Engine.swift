@@ -42,34 +42,28 @@ public final class Engine {
     private var appsScannedAt: Date?
     private let appRescanInterval: TimeInterval = 30
     private var usage: UsageStore
+    private var preparedFolders = Set<String>()
     /// Called with stderr and failures from workflow scripts.
     public var log: (String) -> Void = { NSLog("%@", $0) }
 
     public init(config: Config, system: SystemActions, supportDirectory: URL? = nil) {
         self.config = config
         self.system = system
-        self.supportDirectory = supportDirectory ?? FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Launcher")
+        self.supportDirectory = supportDirectory ?? Config.supportDirectory
         usage = UsageStore(fileURL: self.supportDirectory.appendingPathComponent("usage.json"))
     }
 
-    /// Replaces the config without re-reading workflow folders.
-    public func setConfig(_ config: Config) {
-        self.config = config
-    }
-
+    /// Replaces the config. Re-reads workflows only when the workflow folders changed.
     public func update(config: Config) {
+        let foldersChanged = config.workflowDirectories != self.config.workflowDirectories
         self.config = config
-        reloadWorkflows()
+        if foldersChanged { reloadWorkflows() }
     }
 
     public func reloadWorkflows() {
         workflows = Workflow.loadAll(from: config.workflowURLs)
         workflowsByID = Dictionary(workflows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
-
-    public func workflow(id: String) -> Workflow? { workflowsByID[id] }
 
     public func results(for query: String, context: InputContext? = nil) async -> [ResultItem] {
         if let context {
@@ -203,6 +197,7 @@ public final class Engine {
         _ wf: Workflow, _ object: WorkflowObject, argument: String, variables: [String: String]
     ) async -> [ResultItem] {
         let icon = wf.icon(for: object.uid)
+        func prefixed(_ text: String) -> String { object.keyword.isEmpty ? text : "\(object.keyword) \(text)" }
         switch object.kind {
         case .keyword:
             let title = Template.render(object.string("text").isEmpty ? wf.name : object.string("text"), query: argument)
@@ -220,7 +215,7 @@ public final class Engine {
                 ResultItem(
                     id: "\(wf.id)/\(object.uid)/\(index)", title: item.title, subtitle: item.subtitle, icon: icon,
                     action: .runFlow(workflowID: wf.id, fromUID: object.uid, arg: item.arg, variables: variables),
-                    autocomplete: object.keyword.isEmpty ? item.title : "\(object.keyword) \(item.title)"
+                    autocomplete: prefixed(item.title)
                 )
             }
 
@@ -236,21 +231,22 @@ public final class Engine {
             }
             let shared = variables.merging(output.variables) { $1 }
             return output.items.enumerated().map { index, item in
+                let completion = item.autocomplete.map(prefixed)
                 let action: ResultItem.Action
                 if item.valid {
                     action = .runFlow(
                         workflowID: wf.id, fromUID: object.uid, arg: item.arg ?? item.title,
                         variables: shared.merging(item.variables) { $1 }
                     )
-                } else if let completion = item.autocomplete {
-                    action = .autocomplete(object.keyword.isEmpty ? completion : "\(object.keyword) \(completion)")
+                } else if let completion {
+                    action = .autocomplete(completion)
                 } else {
                     action = .none
                 }
                 return ResultItem(
                     id: "\(wf.id)/\(object.uid)/\(index)", title: item.title, subtitle: item.subtitle,
                     icon: item.icon ?? icon, action: action,
-                    autocomplete: item.autocomplete.map { object.keyword.isEmpty ? $0 : "\(object.keyword) \($0)" }
+                    autocomplete: completion
                 )
             }
 
@@ -333,8 +329,7 @@ public final class Engine {
 
         switch object.kind {
         case .conditional:
-            let conditions = object.config["conditions"] as? [[String: Any]] ?? []
-            let matched = conditions.first { Self.conditionMatches($0, render: render) }
+            let matched = object.conditions.first { Self.conditionMatches($0, render: render) }
             await follow(wf, from: uid, output: ConnectionOutput(plistValue: matched?["uid"] as? String), arg: arg, variables: variables)
 
         case .argument:
@@ -424,7 +419,9 @@ public final class Engine {
         env["PATH"] = path
         let data = supportDirectory.appendingPathComponent("Workflow Data/\(wf.id)")
         let cache = supportDirectory.appendingPathComponent("Workflow Cache/\(wf.id)")
-        for dir in [data, cache] { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        if preparedFolders.insert(wf.id).inserted {
+            for dir in [data, cache] { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        }
         env["alfred_workflow_bundleid"] = wf.id
         env["alfred_workflow_uid"] = wf.directory.lastPathComponent
         env["alfred_workflow_name"] = wf.name

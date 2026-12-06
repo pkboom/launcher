@@ -5,6 +5,16 @@ struct KeyValueRow: Identifiable, Equatable {
     let id = UUID()
     var key: String
     var value: String
+
+    static func rows(from dictionary: [String: Any]) -> [KeyValueRow] {
+        dictionary.map { KeyValueRow(key: $0.key, value: "\($0.value)") }.sorted { $0.key < $1.key }
+    }
+}
+
+extension [KeyValueRow] {
+    var dictionary: [String: String] {
+        Dictionary(filter { !$0.key.isEmpty }.map { ($0.key, $0.value) }) { a, _ in a }
+    }
 }
 
 struct ListItemRow: Identifiable, Equatable {
@@ -45,8 +55,6 @@ struct ObjectDraft {
     var argument = ""
     var passthrough = false
     var variables: [KeyValueRow] = []
-    var notificationTitle = ""
-    var notificationText = ""
 
     init(_ object: WorkflowObject) {
         keyword = object.keyword
@@ -63,7 +71,7 @@ struct ObjectDraft {
         skipEncode = object.bool("skipqueryencode")
         items = ListFilterItem.items(of: object).map { ListItemRow(title: $0.title, subtitle: $0.subtitle, arg: $0.arg) }
         fixedOrder = object.bool("fixedorder")
-        conditions = (object.config["conditions"] as? [[String: Any]] ?? []).map { c in
+        conditions = object.conditions.map { c in
             ConditionRow(
                 uid: c["uid"] as? String ?? UUID().uuidString,
                 input: c["inputstring"] as? String ?? "",
@@ -73,15 +81,11 @@ struct ObjectDraft {
                 label: c["outputlabel"] as? String ?? ""
             )
         }
-        elseLabel = object.string("elselabel").isEmpty ? "else" : object.string("elselabel")
+        elseLabel = object.elseLabel
         hideElse = object.bool("hideelse")
         argument = object.string("argument")
         passthrough = object.bool("passthroughargument")
-        variables = (object.config["variables"] as? [String: Any] ?? [:])
-            .map { KeyValueRow(key: $0.key, value: "\($0.value)") }
-            .sorted { $0.key < $1.key }
-        notificationTitle = object.string("title")
-        notificationText = object.string("text")
+        variables = KeyValueRow.rows(from: object.config["variables"] as? [String: Any] ?? [:])
     }
 
     func config(for kind: WorkflowObject.Kind) -> [String: Any] {
@@ -113,10 +117,9 @@ struct ObjectDraft {
             }
             return ["conditions": list, "elselabel": elseLabel, "hideelse": hideElse]
         case .argument:
-            let vars = Dictionary(variables.filter { !$0.key.isEmpty }.map { ($0.key, $0.value) }) { a, _ in a }
-            return ["argument": argument, "passthroughargument": passthrough, "variables": vars]
+            return ["argument": argument, "passthroughargument": passthrough, "variables": variables.dictionary]
         case .notification:
-            return ["title": notificationTitle, "text": notificationText]
+            return ["title": title, "text": text]
         case .other:
             return [:]
         }
@@ -211,8 +214,8 @@ struct ObjectEditorSheet: View {
             KeyValueEditor(title: "Variables", rows: $draft.variables)
         case .notification:
             Section {
-                TextField("Title", text: $draft.notificationTitle)
-                TextField("Text", text: $draft.notificationText, prompt: Text("{query}"))
+                TextField("Title", text: $draft.title)
+                TextField("Text", text: $draft.text, prompt: Text("{query}"))
             }
         case .other:
             Section { Text("Launcher can't edit this object type. Edit its info.plist directly.") }

@@ -4,7 +4,6 @@
   "main": "index.js",
   "type": "module",
   "dependencies": {
-    "alfy": "^2.0.0",
-    "fzf": "^0.5.2"
+    "alfy": "^2.0.0"
   }
 }
