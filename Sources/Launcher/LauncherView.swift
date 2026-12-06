@@ -32,13 +32,6 @@ struct LauncherView: View {
                     .foregroundStyle(.secondary)
                 SearchField(model: model)
                     .frame(height: CGFloat(min(model.lineCount, Layout.maxLines)) * Layout.lineHeight)
-                if let context = model.context {
-                    Image(nsImage: IconCache.image(for: context.icon))
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 40, height: 40)
-                        .help(context.title)
-                }
                 MicButton(model: model)
             }
             .padding(.horizontal, 18)
